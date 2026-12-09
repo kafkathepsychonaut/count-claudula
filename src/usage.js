@@ -252,10 +252,18 @@ async function fetchUsage() {
     }
 
     const d = await res.json();
+    const fiveHour = normalizeWindow(d.five_hour);
+    const sevenDay = normalizeWindow(d.seven_day);
     return {
       fetchedAt: Date.now(),
-      fiveHour: normalizeWindow(d.five_hour),
-      sevenDay: normalizeWindow(d.seven_day),
+      fiveHour,
+      sevenDay,
+      // A weekly reading with no 5-hour one: the account has no 5-hour window
+      // (verified Ultra, formerly Max 20x, since 2026-10-30). Same meaning as
+      // the statusLine source's flag — main.js remembers it, the widget drops
+      // the 5h row, and the first reading that carries five_hour again brings
+      // it back.
+      noFiveHour: !fiveHour && !!sevenDay,
       sevenDayOpus: normalizeWindow(d.seven_day_opus),
       sevenDaySonnet: normalizeWindow(d.seven_day_sonnet),
       limits: normalizeLimits(d),
@@ -272,7 +280,7 @@ if (require.main === module) {
   fetchUsage()
     .then((u) => {
       const f = (w, label) => w ? `${label}: ${w.utilization}%  (reset ${w.resetsAt})` : `${label}: --`;
-      console.log(f(u.fiveHour, '5h '));
+      console.log(u.noFiveHour ? '5h : none on this plan' : f(u.fiveHour, '5h '));
       console.log(f(u.sevenDay, '7d '));
     })
     .catch((e) => { console.error('ERRO:', e.message); process.exit(1); });

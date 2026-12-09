@@ -17,8 +17,11 @@
 // state — our command installed, zero captures — and says so, because "set up
 // statusLine" told those users to fix what was already correct.
 //
-// rate_limits itself is Pro/Max-only AND only present after a session's first
-// API response, so an opened-but-unprompted session legitimately has none.
+// rate_limits itself is claude.ai-subscriber-only (Pro, Max, Ultra) AND only
+// present after a session's first API response, so an opened-but-unprompted
+// session legitimately has none. Which windows it holds depends on the plan:
+// verified Ultra accounts (formerly Max 20x) have no 5-hour window since
+// 2026-10-30, so their payloads carry seven_day alone (see readStatusline).
 //
 // MULTI-SESSION: every Claude Code window shares the same settings.json, so they
 // all run the same statusLine command. If they all wrote ONE file, the last
@@ -124,7 +127,13 @@ process.stdin.on('end', () => {
   const rl = (j && j.rate_limits) || {};
   const p = (w) => (w && w.used_percentage != null) ? Math.round(w.used_percentage) + '%' : '--';
   const model = (j && j.model && (j.model.display_name || j.model.id)) || '';
-  process.stdout.write((model ? model + '  ' : '') + '5h ' + p(rl.five_hour) + ' · 7d ' + p(rl.seven_day));
+  // The 5-hour part only when the account has that window: Ultra accounts
+  // (formerly Max 20x) have only the weekly one, and a permanent "5h --" would
+  // read as missing data.
+  const parts = [];
+  if (rl.five_hour) parts.push('5h ' + p(rl.five_hour));
+  parts.push('7d ' + p(rl.seven_day));
+  process.stdout.write((model ? model + '  ' : '') + parts.join(' · '));
 });
 `;
 
@@ -142,18 +151,19 @@ function captureCommand(userData) {
 }
 
 // Does a captured payload carry at least one usable rate-limit window? Claude
-// Code populates rate_limits ONLY for claude.ai subscribers (Pro/Max) and ONLY
+// Code populates rate_limits ONLY for claude.ai subscribers (Pro/Max/Ultra) and ONLY
 // after the first API response of a session — so a fresh capture written at
 // session start (or between calls) legitimately lacks it. Used to tell a
 // transient gap ("subscriber, no response yet") apart from a genuine API-key
 // account that will NEVER report windows.
 function hasRateLimits(data) {
-  const rl = (data && data.rate_limits) || {};
-  for (const key of ['five_hour', 'seven_day']) {
-    const w = rl[key];
-    if (w && typeof w.used_percentage === 'number') return true;
-  }
-  return false;
+  return hasWindow(data, 'five_hour') || hasWindow(data, 'seven_day');
+}
+
+// Does this payload carry a usable reading for one window (five_hour/seven_day)?
+function hasWindow(data, key) {
+  const w = ((data && data.rate_limits) || {})[key];
+  return !!w && typeof w.used_percentage === 'number';
 }
 
 // resets_at arrives as a Unix epoch in SECONDS from the statusLine payload (the
@@ -300,7 +310,20 @@ function readStatusline(userData, opts) {
     } catch (_) { /* unreadable = torn mid-rename; leave it, the next pass re-decides */ }
   }
 
-  const fiveHour = aggregateWindow(fresh, 'five_hour');
+  // Which windows does this ACCOUNT have right now? The newest capture carrying
+  // rate_limits answers it: Claude Code copies every window the API response
+  // reports, so on a plan with a 5-hour limit every such payload has five_hour.
+  // Verified Ultra accounts (formerly Max 20x) lost that limit on 2026-10-30
+  // and get seven_day alone. Asking the NEWEST one rather than any fresh one
+  // matters both ways: a session from before an upgrade must not keep a dead 5h
+  // bar alive for the rest of its two hours of freshness, and after a downgrade
+  // the very first response that carries five_hour brings the bar back. A
+  // five_hour whose window already rolled over still counts as present — that
+  // is an idle plan WITH the window, not a plan without one.
+  let newestRl = null;
+  for (const e of fresh) if (hasRateLimits(e.data) && (!newestRl || e.at > newestRl.at)) newestRl = e;
+  const noFiveHour = !!newestRl && !hasWindow(newestRl.data, 'five_hour');
+  const fiveHour = noFiveHour ? null : aggregateWindow(fresh, 'five_hour');
   const sevenDay = aggregateWindow(fresh, 'seven_day');
   // A run only accrues while NOTHING on disk carries a window: any rate-limit-
   // bearing capture, even one too stale to show, is live proof this install
@@ -357,6 +380,9 @@ function readStatusline(userData, opts) {
     fetchedAt,
     fiveHour,
     sevenDay,
+    // true = this account currently has no 5-hour window at all (not merely an
+    // idle one); main.js remembers it and the widget drops the 5h row
+    noFiveHour,
     sevenDayOpus: null,
     sevenDaySonnet: null,
     limits: [],

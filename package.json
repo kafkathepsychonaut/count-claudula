@@ -1,8 +1,8 @@
 {
   "name": "count-claudula",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "productName": "Count Claudula",
-  "description": "Floating always-on-top widget that shows how much of your Claude 5-hour and weekly limits you've used — plus today's Claude Code token cost.",
+  "description": "Floating always-on-top widget that shows how much of your Claude usage limits you've used (weekly, and 5-hour where your plan has one) — plus today's Claude Code token cost.",
   "main": "src/main.js",
   "author": "Kafka the Psychonaut <kafkathepsychonaut@gmail.com> (https://www.kafkathepsychonaut.io)",
   "homepage": "https://www.kafkathepsychonaut.io",
@@ -19,12 +19,12 @@
     "dist:portable": "electron-builder --win portable"
   },
   "devDependencies": {
-    "electron": "^42.5.0",
-    "electron-builder": "^26.15.3"
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.countclaudula.app",
-    "copyright": "© 2024-2026 Kafka the Psychonaut",
+    "copyright": "© 2026 Kafka the Psychonaut",
     "publish": {
       "provider": "github",
       "owner": "kafkathepsychonaut",
@@ -79,6 +79,6 @@
     }
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.11"
   }
 }

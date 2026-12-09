@@ -1,18 +1,19 @@
 # Count Claudula 🧛
 
 A tiny **always-on-top desktop widget** that shows how much of your Claude usage
-limits you've burned — your **5-hour window** and your **weekly** limit — without
-opening the web app or running `/usage` in Claude Code.
+limits you've burned — your **weekly** limit and, on plans that still have one,
+your **5-hour window** — without opening the web app or running `/usage` in
+Claude Code.
 
-It floats in a corner of your screen; shrink it to a compact pill or tuck it into
-the system tray.
+It wakes up as a compact pill in a corner of your screen; click the vampire to
+expand the full card, collapse it back, or tuck it into the system tray.
 
 ## ⬇️ Download
 
 Get the latest from **[Releases ↗](../../releases/latest)**:
 
 - **Windows** — `Count-Claudula-Setup-x.y.z.exe` (installer) or `Count-Claudula-x.y.z.exe` (portable, no install)
-- **macOS** (Apple Silicon) — `Count-Claudula-x.y.z-arm64.dmg`
+- **macOS** (Apple Silicon, macOS 13 Ventura or later) — `Count-Claudula-x.y.z-arm64.dmg`
 - **Linux** — `Count-Claudula-x.y.z.AppImage`
 
 Requires Claude Code installed, logged in, and **run in a terminal** — the limit
@@ -25,9 +26,15 @@ On an Intel Mac, build from source.
 ## What it shows
 
 - Live **5-hour** and **weekly** usage bars with reset countdowns, semantic color
-  coding (amber ≥60%, red ≥85% in every theme), and a **burn-rate hint**
-  ("≈ +12%/h" while you're burning, "≈ +0%/h" when steady, red when you'd hit
-  the limit before the reset)
+  coding (amber ≥60%, red ≥85% in every theme), and a **burn-rate hint** on the
+  5-hour bar ("≈ +12%/h" while you're burning, "≈ +0%/h" when steady, red when
+  you'd hit the limit before the reset)
+- **Only the windows your plan has.** Free, Pro and Max have both limits;
+  **Ultra** (formerly Max 20x) has only the weekly one once your account is
+  verified. The widget reads which windows your account has from the data
+  itself — nothing to configure — so on Ultra the 5-hour bar simply isn't there
+  (card, pill, tray and menu bar alike), and it comes back by itself if a
+  reading carries a 5-hour window again, say after changing plans
 - **Per-model weekly caps** (e.g. the separate Fable limit) and the **paid
   extra-usage bar** (`$used / $limit`) right under the main bars, when your
   account has them
@@ -38,12 +45,15 @@ On an Intel Mac, build from source.
     project**
   - **Previous 7 days** — total, average per active day, and a **daily
     sparkline** with weekday labels and per-day cost on hover
-- Costs honor the billing modifiers recorded in the logs: **Batch** (0.5×),
-  **fast mode** and **US-only inference** premiums
+- Costs use each model version's own API price (Fable 5.2, Opus 5.5, Sonnet
+  5.5 and Haiku 5.5 included, with their cheaper cache reads and Haiku 5.5's
+  long-prompt rate) and honor the billing modifiers recorded in the logs:
+  **Batch** (0.5×), **fast mode** (2×) and **US-only inference** (1.1×)
 - **API-key / Console accounts** (no subscription windows): the widget switches
   to a cost-first layout — today's spend leads, and the pill shows it too
 - **macOS: menu bar mode** — Settings → *Display* swaps the floating window for
-  the two percentages written straight into the menu bar (`5h 42% · 7d 18%`),
+  your percentages written straight into the menu bar (`5h 42% · 7d 18%`, or
+  just `7d 18%` on Ultra),
   with no floating widget and no dock icon; everything else stays in the icon's
   menu. Windows and Linux keep the floating widget: their trays only render an
   icon and a tooltip, not text
@@ -134,10 +144,11 @@ This source reads the data Claude Code itself pipes into its
 > counts. There is no supported way to get limit data on the other surfaces.
 >
 > Two more things about the bars: the 5h/7d percentages come from `rate_limits`,
-> which Claude Code sends **only to claude.ai Pro/Max subscribers**, and **only
-> after the first API response of a session**. So a freshly opened session shows
-> no bars until you actually send one message, and API-key / Console accounts
-> never get them (the token and cost panels still work).
+> which Claude Code sends **only to claude.ai subscribers** (Pro, Max, Ultra —
+> on a verified Ultra account, only the weekly one), and **only after the first
+> API response of a session**. So a freshly opened session shows no bars until
+> you actually send one message, and API-key / Console accounts never get them
+> (the token and cost panels still work).
 
 On first run the widget writes a
 tiny capture script and shows you (Settings → **Data source**) the exact command
@@ -146,7 +157,8 @@ until you do it the widget shows a *"set up statusLine"* nudge. **Configure
 automatically** writes it into `settings.json` for you (it backs the file up,
 merges rather than overwrites, asks before replacing an existing statusLine, and
 warns if `node` isn't on your PATH). The script also
-prints a usable status line (model + 5h/7d %). Every open Claude Code **terminal
+prints a usable status line (model + `5h 42% · 7d 18%`, or just `7d 18%` when
+your plan has no 5-hour window). Every open Claude Code **terminal
 session** writes its own capture file and the widget **aggregates them** (highest
 reading in the current window wins), so running 20 sessions at once keeps the
 numbers fresh instead of flickering — it never dips below the truth. Trade-off: the

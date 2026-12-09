@@ -18,6 +18,7 @@ let setupFlag = false;        // statusLine source, but never wired up in Claude
 let notRunningFlag = false;   // ...it IS wired up, but Claude Code has never run it (non-terminal surface)
 let nocredFlag = false;       // API-key / Console account: no subscription windows exist
 let unavailableFlag = false;  // circuit breaker tripped: the endpoint keeps refusing
+let no5h = false;             // the account has no 5-hour window (verified Ultra) — main remembers it
 let onboardPending = false;   // fresh install: show the first-run setup card when needsSetup arrives
 let onbMsg = null;            // dynamic status line on that card: { key, cls } (re-translated on locale switch)
 let countdownTimer = null;
@@ -82,6 +83,18 @@ function applyMode(m) {
   else { b.innerHTML = '&#x229e;'; b.title = t('t_detailed'); }
   hideTip();
   syncLoadingPlaceholder();
+}
+
+// Which windows the account has comes from main (it remembers the answer from
+// each reading): with no 5-hour window the 5h row and that half of the pill hide
+// via body.no5h, and the window height follows. Payloads that don't carry the
+// flag leave the layout alone.
+function applyPlan(flag) {
+  if (typeof flag !== 'boolean' || flag === no5h) return;
+  no5h = flag;
+  document.body.classList.toggle('no5h', no5h);
+  hideTip(); // the tooltip may belong to the row that just went away
+  reportHeight();
 }
 
 // First aggregation of a heavy history takes a while — say so instead of "–".
@@ -418,9 +431,10 @@ function startCountdown() {
 }
 
 // ---- IPC ----
-api.onInit(({ collapsed, mode, extMore, locale, theme, onboard }) => {
+api.onInit(({ collapsed, mode, extMore, locale, theme, onboard, noFiveHour }) => {
   document.body.classList.toggle('collapsed', !!collapsed);
   onboardPending = !!onboard;
+  applyPlan(!!noFiveHour); // before the first render: no empty 5h bar flashing on Ultra
   applyTheme(theme);
   applyMode(mode);
   applyExtMore(extMore);
@@ -592,6 +606,7 @@ api.onTokens((tk) => {
 
 api.onUsage((u) => {
   latest = u;
+  applyPlan(u && u.noFiveHour);
   stale = false;
   expiredFlag = false;
   setupFlag = false;
@@ -603,7 +618,8 @@ api.onUsage((u) => {
   renderAll();
 });
 
-api.onError(({ last, expired, needsSetup, configuredNotRunning, noCredential, unavailable }) => {
+api.onError(({ last, expired, needsSetup, configuredNotRunning, noCredential, unavailable, noFiveHour }) => {
+  applyPlan(noFiveHour);
   stale = true;
   expiredFlag = !!expired;
   setupFlag = !!needsSetup;

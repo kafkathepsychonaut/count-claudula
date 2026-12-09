@@ -241,6 +241,13 @@
     body.nocred .mini-k, body.nocred .mini-sep, body.nocred #mini-seven { display: none; }
     /* the nocred pill shows LOCAL data (JSONL) — the endpoint being N/A must not dim it */
     body.nocred #mini-five { opacity: 1; }
+    /* No 5-hour window on this account (verified Ultra, formerly Max 20x): the
+       5h row and its half of the pill go away and the weekly bar stays. main.js
+       decides from each reading, so it all comes back by itself if a reading
+       carries the 5-hour window again. nocred wins: there #mini-five is the cost. */
+    body.no5h:not(.nocred) #row-five,
+    body.no5h:not(.nocred) #mini-five,
+    body.no5h:not(.nocred) .mini-five-part { display: none; }
   </style>
 </head>
 <body>
@@ -275,7 +282,7 @@
     </div>
 
     <div id="body" class="body">
-      <div class="row winrow">
+      <div class="row winrow" id="row-five">
         <div class="row-head">
           <span class="label" data-i18n="five_hour">5 hours</span>
           <span class="pct" id="five-pct">--</span>
@@ -347,8 +354,8 @@
 
     <div id="mini" class="mini">
       <img class="mini-art" id="mini-art" src="assets/claudula.png" width="20" height="20" data-i18n-title="t_expand" title="expand" role="button" tabindex="0" alt="expand" />
-      <span class="mini-k">5h</span><span id="mini-five">--</span>
-      <span class="mini-sep">·</span>
+      <span class="mini-k mini-five-part">5h</span><span id="mini-five">--</span>
+      <span class="mini-sep mini-five-part">·</span>
       <span class="mini-k">7d</span><span id="mini-seven">--</span>
     </div>
   </div>

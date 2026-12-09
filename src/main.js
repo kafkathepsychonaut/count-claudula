@@ -67,6 +67,7 @@ let polling = false;         // a poll is in flight (avoid overlapping requests)
 let pollQueued = false;      // a refresh arrived mid-poll; run once more after
 let quitting = false;
 let paceSamples = [];        // recent (t, 5h-utilization) samples -> burn-rate hint
+let noFiveHour = false;      // the account has no 5-hour window (see rememberPlanShape)
 
 // ---- Pace (burn rate) ----
 // The endpoint is sampled every ~3 min anyway; keeping a short window of those
@@ -138,6 +139,28 @@ function computePace(usage) {
     // can't keep the warning lit indefinitely.
     hot: perHour > 0 && hoursToReset > 0 && hoursTo100 < hoursToReset && (wall - now) <= PACE_HOT_MAX_AGE_MS,
   };
+}
+
+// ---- Plan shape: does this account have a 5-hour window? ----
+// Not every plan has one any more. On 2026-10-30 Max 20x became Ultra, and
+// verified Ultra accounts lost the 5-hour limit (weekly only); Free, Pro, Max
+// (the former Max 5x) and an Ultra account still awaiting verification keep it.
+// Nothing is configured and no plan name is read: each successful reading says
+// which windows the account has (the sources set .noFiveHour), and the answer is
+// remembered so a restart or a stretch of stale data draws the same layout
+// instead of flashing an empty 5h bar. A reading that carries five_hour again —
+// a downgrade, a different login — brings the row back by itself. A reading
+// that settles nothing (its 5h window merely rolled over while idle) keeps the
+// previous answer.
+function rememberPlanShape(usage) {
+  let next = noFiveHour;
+  if (usage.fiveHour) next = false;
+  else if (usage.noFiveHour === true) next = true;
+  if (next !== noFiveHour) {
+    noFiveHour = next;
+    saveState({ noFiveHour });
+  }
+  usage.noFiveHour = noFiveHour; // the renderer always gets the remembered answer
 }
 
 // Warm the burn-rate buffer from disk so a restart doesn't blank the hint for
@@ -414,7 +437,7 @@ function createWindow() {
     if (!menuBarMode()) win.show();
     // onboard: fresh install that never dismissed the first-run setup card —
     // the renderer only shows it if the statusline source also reports needsSetup
-    win.webContents.send('ui:init', { collapsed, mode, extMore, locale: effectiveLocale(), theme: getSettings().theme, onboard: !loadState().onboarded });
+    win.webContents.send('ui:init', { collapsed, mode, extMore, locale: effectiveLocale(), theme: getSettings().theme, onboard: !loadState().onboarded, noFiveHour });
     if (lastGood) win.webContents.send('usage:update', lastGood);
     if (lastError) win.webContents.send('usage:error', lastError);
     if (lastTokens) win.webContents.send('tokens:update', lastTokens);
@@ -573,6 +596,7 @@ async function poll() {
       // statusLine hook). No network, so no breaker/backoff concerns.
       try {
         const usage = readStatusline(app.getPath('userData'), { knownSubscriber: loadState().sawStatuslineRateLimits === true });
+        rememberPlanShape(usage);
         usage.pace = computePace(usage);
         // Remember, across restarts, that this install is a claude.ai subscriber
         // (rate_limits has appeared at least once). readStatusline uses it so a
@@ -611,7 +635,7 @@ async function poll() {
         }
         lastError = {
           message: err.message, expired: !!err.expired, noCredential: !!err.noCredential,
-          needsSetup: !!err.needsSetup, configuredNotRunning, at: Date.now(), last: lastGood,
+          needsSetup: !!err.needsSetup, configuredNotRunning, noFiveHour, at: Date.now(), last: lastGood,
         };
         if (win) win.webContents.send('usage:error', lastError);
         updateTrayTitleStale();
@@ -629,6 +653,7 @@ async function poll() {
     }
     try {
       const usage = await fetchUsage();
+      rememberPlanShape(usage);
       usage.pace = computePace(usage);
       saveState({ paceSamples });
       lastGood = usage;
@@ -654,7 +679,7 @@ async function poll() {
       const tripped = rejected4xx >= BREAKER_TRIP;
       lastError = {
         message: err.message, expired: !!err.expired, noCredential: !!err.noCredential,
-        unavailable: tripped, at: Date.now(), last: lastGood,
+        unavailable: tripped, noFiveHour, at: Date.now(), last: lastGood,
       };
       if (win) win.webContents.send('usage:error', lastError);
       updateTrayTitleStale();
@@ -783,17 +808,24 @@ function unwatchStatusline() {
 }
 
 // ---- Tray ----
+// The numbers as tray/menu bar text: "5h 42% · 7d 18%", or only "7d 18%" for an
+// account with no 5-hour window — a permanent "5h --" there would read as
+// missing data. "5h"/"7d" are language-neutral unit tokens (matching the pill).
+function trayNumbers(usage) {
+  const pct = (w) => (w ? w.utilization + '%' : '--');
+  const seven = '7d ' + pct(usage && usage.sevenDay);
+  return noFiveHour ? seven : '5h ' + pct(usage && usage.fiveHour) + ' · ' + seven;
+}
+
 function updateTrayTitle(usage, staleWord) {
   if (!tray) return;
-  const five = usage && usage.fiveHour ? usage.fiveHour.utilization + '%' : '--';
-  const seven = usage && usage.sevenDay ? usage.sevenDay.utilization + '%' : '--';
-  // "5h"/"7d" are language-neutral unit tokens (matching the collapsed pill)
-  tray.setToolTip(`Count Claudula · 5h ${five} · 7d ${seven}` + (staleWord ? ` · ${staleWord}` : ''));
-  // macOS menu bar mode: the same two numbers, as text beside the icon. The bar
-  // is shared real estate, so it gets the compact form and a "⚠" instead of the
+  const nums = trayNumbers(usage);
+  tray.setToolTip(`Count Claudula · ${nums}` + (staleWord ? ` · ${staleWord}` : ''));
+  // macOS menu bar mode: the same numbers, as text beside the icon. The bar is
+  // shared real estate, so it gets the compact form and a "⚠" instead of the
   // localized status word — the full sentence is one hover away in the tooltip.
   // Stale numbers must never read as live, hence the marker rather than nothing.
-  setMenuBarTitle(`5h ${five} · 7d ${seven}` + (staleWord ? ' ⚠' : ''));
+  setMenuBarTitle(nums + (staleWord ? ' ⚠' : ''));
 }
 
 // tray.setTitle exists only on macOS. Writing an empty string is what CLEARS
@@ -829,7 +861,7 @@ function applyMacBar(boot) {
   // repaint and the tooltip still says "loading…", so don't overwrite that.
   if (lastError) updateTrayTitleStale();
   else if (lastGood) updateTrayTitle(lastGood);
-  else setMenuBarTitle('5h -- · 7d --');
+  else setMenuBarTitle(trayNumbers(null));
 }
 
 // A fetch failed: never present the last numbers as live. Reuse the localized
@@ -847,7 +879,7 @@ function updateTrayTitleStale() {
   // Nothing has ever succeeded: dashes, not an empty bar. A menu bar extra that
   // shows only its icon looks like the app is fine — it isn't, and the tooltip
   // carries the reason.
-  setMenuBarTitle('5h -- · 7d --');
+  setMenuBarTitle(trayNumbers(null));
 }
 
 function rebuildTrayMenu() {
@@ -1216,6 +1248,7 @@ if (!gotLock) {
     migrateLegacyState();
     resolveSourceOnce(); // settle the data source before anything else can write state
     restorePaceSamples();  // warm the burn-rate buffer so the hint isn't blank after a restart
+    noFiveHour = loadState().noFiveHour === true; // last known plan shape: first paint has no 5h row on Ultra
     createWindow();
     buildTray();
     applyMacBar(true); // mac: honour the saved widget/menu-bar choice before the first paint

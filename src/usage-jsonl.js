@@ -19,25 +19,36 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
-// US$ per 1M tokens (ref. claude-api 2026-07-19). read=0.1x in; cache write 5m=1.25x, 1h=2x.
+// US$ per 1M tokens, from platform.claude.com/docs/en/about-claude/pricing
+// (checked 2026-12-09). Cache writes are still 1.25x (5m) and 2x (1h) the input
+// price on every model, but cache READS stopped being a flat 0.1x: 0.025x on
+// Fable/Mythos 5.1 and 5.2, 0.05x on Opus 5.5 and Sonnet 5.5, 0.1x on the rest.
+// So every row carries its own read price instead of deriving it.
 const PRICE = {
-  fable:  { in: 10, out: 50, read: 1,    w5: 12.5, w1: 20 },
-  opus:   { in: 5,  out: 25, read: 0.5,  w5: 6.25, w1: 10 },
-  opus1:  { in: 15, out: 75, read: 1.5,  w5: 18.75, w1: 30 }, // Opus 4.0/4.1: pre-price-cut, 3x the opus row (see priceOf)
-  sonnet: { in: 3,  out: 15, read: 0.3,  w5: 3.75, w1: 6 },
-  haiku:  { in: 1,  out: 5,  read: 0.1,  w5: 1.25, w1: 2 },
-  other:  { in: 3,  out: 15, read: 0.3,  w5: 3.75, w1: 6 }, // unknown IDs: mid-tier estimate, shown as its own row
-  sonnet5: { in: 2, out: 10, read: 0.2,  w5: 2.5,  w1: 4 }, // launch promo, see SONNET5_INTRO_END
+  fable52:  { in: 8,   out: 40,  read: 0.2,  w5: 10,    w1: 16 },   // Fable / Mythos 5.2
+  fable51:  { in: 10,  out: 50,  read: 0.25, w5: 12.5,  w1: 20 },   // Fable / Mythos 5.1
+  fable:    { in: 10,  out: 50,  read: 1,    w5: 12.5,  w1: 20 },   // Fable / Mythos 5 (and any un-versioned mythos id)
+  opus55:   { in: 4,   out: 20,  read: 0.2,  w5: 5,     w1: 8 },    // Opus 5.5
+  opus:     { in: 5,   out: 25,  read: 0.5,  w5: 6.25,  w1: 10 },   // Opus 5, 4.8, 4.7, 4.6, 4.5
+  opus1:    { in: 15,  out: 75,  read: 1.5,  w5: 18.75, w1: 30 },   // Opus 4.1 and 4.0: before the Opus price cut
+  sonnet55: { in: 2,   out: 10,  read: 0.1,  w5: 2.5,   w1: 4 },    // Sonnet 5.5
+  sonnet5:  { in: 2,   out: 10,  read: 0.2,  w5: 2.5,   w1: 4 },    // Sonnet 5 — its launch price became permanent
+  sonnet:   { in: 3,   out: 15,  read: 0.3,  w5: 3.75,  w1: 6 },    // Sonnet 4.6, 4.5, 4
+  haiku55:  { in: 0.1, out: 0.5, read: 0.01, w5: 0.125, w1: 0.2 },  // Haiku 5.5, prompt up to 100K tokens
+  haiku55L: { in: 0.5, out: 2.5, read: 0.05, w5: 0.625, w1: 1 },    // Haiku 5.5, prompt over 100K tokens
+  haiku:    { in: 1,   out: 5,   read: 0.1,  w5: 1.25,  w1: 2 },    // Haiku 4.5
+  other:    { in: 3,   out: 15,  read: 0.3,  w5: 3.75,  w1: 6 },    // unknown ids: mid-tier estimate, shown as its own row
 };
 
-// Sonnet 5 shipped on introductory pricing that runs THROUGH 2026-08-31 and
-// then reverts to the standard sonnet row ($3/$15) — so the first standard-
-// priced instant is 2026-09-01Z. Every line is priced by its OWN timestamp
-// rather than by "now", which makes the rollover self-executing: lines logged
-// inside the window keep intro rates forever (a cached cost stays correct even
-// when re-read in September) and later lines bill $3/$15 with no release, no
-// edit, and no silent 1.5x overcharge the morning the promo ends.
-const SONNET5_INTRO_END = Date.UTC(2026, 8, 1);
+// Haiku 5.5 is priced by prompt length: a request whose prompt is over 100,000
+// tokens pays the higher row for ALL of its tokens, output included. "Prompt"
+// counts every input token, cache reads and cache writes too, and each request
+// is priced on its own.
+const HAIKU55_LONG_PROMPT = 100000;
+
+// (Sonnet 5 used to be billed $3/$15 from 2026-09-01, when its launch price was
+// due to end. Anthropic kept $2/$10 as the standard price instead, so that
+// rollover is gone — with it, every Sonnet 5 line since September read 1.5x high.)
 
 function tierOf(model) {
   const m = String(model || '').toLowerCase();
@@ -48,36 +59,62 @@ function tierOf(model) {
   return 'other';
 }
 
-// Per-model-version pricing, the same way costMultiplier() discriminates on
-// version below. Deliberately NOT a new tierOf() tier: the renderer walks a
-// fixed list of tier names, so a 'sonnet5' bucket would drop its cost silently
-// out of the by-model breakdown. Sonnet 5 bills at its own rates but still
-// displays under 'sonnet'. 'sonnet-4-5' can't match — it has no 'sonnet-5'.
-function priceOf(model, ts) {
-  const id = String(model || '').toLowerCase();
-  if (ts < SONNET5_INTRO_END && /sonnet-5(?!\d)/.test(id)) return PRICE.sonnet5;
-  // Opus 4.0 and 4.1 predate the Opus price cut and bill $15/$75 — 3x the
-  // current opus row. Every later Opus (4.5/4.6/4.7/4.8) is $5/$25 and falls
-  // through to PRICE.opus; the line skipped 4.2-4.4 (never shipped). Matches
-  // the dated IDs (claude-opus-4-20250514, claude-opus-4-1-20250805) and the
-  // aliases (claude-opus-4-0, claude-opus-4-1) without catching opus-4-5+.
-  if (/opus-4-(0(?!\d)|1(?!\d)|20\d)/.test(id)) return PRICE.opus1;
-  return PRICE[tierOf(model)];
+// Family version out of a model id. Transcripts carry family-first ids, with or
+// without a dated suffix or a context tag: claude-opus-5-5, claude-sonnet-5,
+// claude-opus-4-1-20250805, claude-opus-4-20250514, claude-opus-4-6[1m]. The
+// minor is at most two digits followed by a non-digit, so a date suffix is never
+// read as one (claude-opus-4-20250514 is 4.0). The old version-first ids
+// (claude-3-5-haiku-…) don't match: all retired, they get their tier's default.
+function versionOf(id) {
+  const m = /(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)/.exec(id);
+  return m ? { major: +m[2], minor: m[3] != null ? +m[3] : 0 } : null;
 }
 
-// Billing modifiers the JSONL already records per line (ref. claude-api /
-// service-tiers + fast-mode docs 2026-07). They stack multiplicatively on the
-// standard per-token price; priority tier bills at standard rates (it's a
-// capacity commitment, not a price change), so it needs no factor here.
+// Per-model-version pricing. Deliberately NOT new tierOf() tiers: the renderer
+// walks a fixed list of tier names, so a 'sonnet5' bucket would drop its cost
+// silently out of the by-model breakdown — every version still displays under
+// its family. An unknown NEWER version gets its family's newest known row (the
+// best guess until the table is updated); an unversioned id gets the default.
+// `prompt` (input + cache read + cache write tokens) only matters for Haiku 5.5.
+function priceOf(model, prompt) {
+  const id = String(model || '').toLowerCase();
+  const v = versionOf(id);
+  const atLeast = (maj, min) => !!v && (v.major > maj || (v.major === maj && v.minor >= min));
+  switch (tierOf(id)) {
+    case 'fable':
+      return atLeast(5, 2) ? PRICE.fable52 : atLeast(5, 1) ? PRICE.fable51 : PRICE.fable;
+    case 'opus':
+      if (atLeast(5, 5)) return PRICE.opus55;
+      // Opus 4.0 and 4.1 predate the Opus price cut ($15/$75); every later Opus
+      // up to 5 is $5/$25. The line skipped 4.2-4.4 (never shipped).
+      return (v && v.major === 4 && v.minor <= 1) ? PRICE.opus1 : PRICE.opus;
+    case 'sonnet':
+      return atLeast(5, 5) ? PRICE.sonnet55 : atLeast(5, 0) ? PRICE.sonnet5 : PRICE.sonnet;
+    case 'haiku':
+      if (!atLeast(5, 5)) return PRICE.haiku;
+      return prompt > HAIKU55_LONG_PROMPT ? PRICE.haiku55L : PRICE.haiku55;
+    default:
+      return PRICE.other;
+  }
+}
+
+// Billing modifiers the JSONL already records per line (ref. the pricing page,
+// 2026-12-09). They stack multiplicatively on the standard per-token price —
+// cache prices included, since those are multiples of the input price; priority
+// tier bills at standard rates (it's a capacity commitment, not a price change),
+// so it needs no factor here.
 function costMultiplier(usage, model) {
   let mult = 1;
   const id = String(model || '').toLowerCase();
   if (usage.service_tier === 'batch') mult *= 0.5; // Batch API: 50% of standard
   if (usage.speed === 'fast') {
-    // fast mode premium is per-model; unsupported models bill standard and
-    // report usage.speed 'standard', so keying off the reported speed is safe
-    if (id.includes('opus-4-8')) mult *= 2;
-    else if (id.includes('opus-4-7')) mult *= 6;
+    // Fast mode is a flat 2x on every model that has it today (Fable / Mythos
+    // 5.2 at $16/$80, Opus 5.5 at $8/$40, Opus 5 at $10/$50) and on Opus 4.8
+    // until it lost it (2026-11-30); only the retired Opus 4.7 preview was 6x.
+    // A model without fast mode bills standard and reports speed 'standard', so
+    // keying off the reported speed is safe — and a model this table has never
+    // heard of that reports 'fast' gets today's 2x rather than none at all.
+    mult *= /opus-4-7(?!\d)/.test(id) ? 6 : 2;
   }
   // US-only inference: 1.1x on Opus 4.6/Sonnet 4.6 and later. Pre-4.6 models
   // reject the parameter outright, so an EXCLUSION list of the old families is
@@ -106,7 +143,12 @@ let cacheSaveTimer = null;
 function setCacheDir(dir) { cacheDir = dir; }
 function cacheFilePath() { return cacheDir ? path.join(cacheDir, 'jsonl-cache.json') : null; }
 
-const CACHE_V = 2; // bump when the entry shape changes — old files are then ignored wholesale
+// Bump when the entry shape OR the prices change — old files are then ignored
+// wholesale. Records store each response's cost already computed, and an
+// unchanged transcript is never re-read within the day, so a price update that
+// kept the version would show today's and the week's numbers at the old prices.
+// v3: the 2026-12 price table (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
+const CACHE_V = 3;
 
 // One record per billed response, as positional arrays — this cache is
 // rewritten every few seconds while a session streams, and a week of heavy use
@@ -272,10 +314,10 @@ async function aggregateFile(fp, todayMs, weekMs, dayIdx) {
     const prev = recs.get(key);
     if (prev && prev.out >= out) continue; // an earlier, fuller snapshot already won
 
-    const p = priceOf(msg.model, ts);
     const inp = u.input_tokens || 0;
     const cr = u.cache_read_input_tokens || 0;
     const cwTot = u.cache_creation_input_tokens || 0;
+    const p = priceOf(msg.model, inp + cr + cwTot);
     const cc = u.cache_creation || {};
     const w1 = cc.ephemeral_1h_input_tokens || 0;
     const w5 = cc.ephemeral_5m_input_tokens != null ? cc.ephemeral_5m_input_tokens : Math.max(0, cwTot - w1);
