@@ -133,6 +133,19 @@ process.stdin.on('end', () => {
   const parts = [];
   if (rl.five_hour) parts.push('5h ' + p(rl.five_hour));
   parts.push('7d ' + p(rl.seven_day));
+  // Estimated Fable cap (Fable may use up to half of the week). The app works
+  // out Fable's share of this week from the local logs and leaves it in
+  // fable-share.json; applied here to the live weekly %. Shown only when that
+  // share belongs to THIS weekly window and is recent, and only with a "~".
+  try {
+    const f = JSON.parse(fs.readFileSync(path.join(__dirname, 'fable-share.json'), 'utf8'));
+    const sd = rl.seven_day;
+    const ws = sd && typeof sd.resets_at === 'number' ? sd.resets_at * 1000 - 7 * 864e5 : null;
+    if (ws != null && typeof sd.used_percentage === 'number' && f && f.share > 0
+        && Math.abs(f.windowStart - ws) < 60e3 && Date.now() - f.at < 6 * 3600e3) {
+      parts.push('Fable ~' + Math.round(sd.used_percentage * f.share / 0.5) + '%');
+    }
+  } catch (_) { /* no estimate yet (app closed, no Fable this week): leave it out */ }
   process.stdout.write((model ? model + '  ' : '') + parts.join(' · '));
 });
 `;

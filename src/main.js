@@ -3,7 +3,8 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, powerMonitor, screen, shell, No
 const fs = require('fs');
 const path = require('path');
 const { fetchUsage, credPath } = require('./usage');
-const { todayUsage, setCacheDir, flushCache } = require('./usage-jsonl');
+const { todayUsage, setCacheDir, flushCache, tierCostSince } = require('./usage-jsonl');
+const { fableShare, fablePercent, windowStartMs } = require('./fable-estimate');
 const { readStatusline, ensureCaptureScript, captureCommand, isCaptureFileName } = require('./usage-statusline');
 const claudeSettings = require('./claude-settings');
 const { makeTrayIcon, makeMenuBarIcon } = require('./icon');
@@ -571,6 +572,57 @@ function fetchTokens() {
   return tokensInFlight;
 }
 
+// ---- Estimated Fable cap (statusLine source only; see fable-estimate.js) ----
+// The share of the week that went to Fable moves slowly, so it is recomputed at
+// most once a minute (one cached JSONL scan); the live seven_day% from each
+// capture is applied to it on every poll. The share is also written to disk so
+// the statusLine capture script can print the same figure in the terminal.
+const FABLE_REFRESH_MS = 60 * 1000;
+let fableEst = { share: null, windowStart: null, at: 0 };
+let fableInFlight = false;
+
+function fableFile() { return path.join(app.getPath('userData'), 'fable-share.json'); }
+
+function refreshFableShare(windowStart) {
+  if (fableInFlight) return;
+  fableInFlight = true;
+  fetchTokens()
+    .then(() => {
+      const costs = tierCostSince(windowStart);
+      if (!costs) return;
+      fableEst = { share: fableShare(costs), windowStart, at: Date.now() };
+      const tmp = fableFile() + '.' + process.pid + '.tmp';
+      try {
+        fs.writeFileSync(tmp, JSON.stringify({ at: fableEst.at, windowStart, share: fableEst.share }));
+        fs.renameSync(tmp, fableFile());
+      } catch (_) { try { fs.unlinkSync(tmp); } catch (_) {} }
+      // first figure of the window: show it now rather than at the next poll
+      if (lastGood && lastGood.partial && applyFableEstimate(lastGood) && win) {
+        win.webContents.send('usage:update', lastGood);
+      }
+    })
+    .catch(() => {})
+    .finally(() => { fableInFlight = false; });
+}
+
+// Adds (or refreshes) the estimated "Fable · week" row on a statusLine reading.
+// Returns true when the row is present afterwards.
+function applyFableEstimate(usage) {
+  usage.limits = (usage.limits || []).filter((l) => !l.estimated);
+  const sd = usage.sevenDay;
+  const ws = sd && windowStartMs(sd.resetsAt);
+  if (!ws) return false;
+  if (fableEst.windowStart !== ws || Date.now() - fableEst.at > FABLE_REFRESH_MS) refreshFableShare(ws);
+  if (fableEst.windowStart !== ws) return false; // previous week's share: never mix
+  const percent = fablePercent(sd.utilization, fableEst.share);
+  if (percent == null) return false;
+  usage.limits.push({
+    kind: 'model_weekly', group: 'weekly', label: 'Fable', percent,
+    severity: 'normal', resetsAt: sd.resetsAt, estimated: true,
+  });
+  return true;
+}
+
 // ---- Poller ----
 function scheduleNext(ms) {
   clearTimeout(pollTimer);
@@ -598,6 +650,7 @@ async function poll() {
         const usage = readStatusline(app.getPath('userData'), { knownSubscriber: loadState().sawStatuslineRateLimits === true });
         rememberPlanShape(usage);
         usage.pace = computePace(usage);
+        applyFableEstimate(usage);
         // Remember, across restarts, that this install is a claude.ai subscriber
         // (rate_limits has appeared at least once). readStatusline uses it so a
         // later window that momentarily lacks rate_limits — a new session before

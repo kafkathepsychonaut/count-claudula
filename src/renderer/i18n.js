@@ -1028,6 +1028,17 @@
   };
   for (const k in AVG7_V2) if (DICT[k]) DICT[k].avg_7d = AVG7_V2[k];
 
+  // the "~" Fable row on the statusLine source is an estimate, not Anthropic's number (other locales fall back to en)
+  const FABLE_EST_HINT = {
+    en: "estimate: Fable may use up to half of the weekly limit; worked out from the weekly % and this computer's Claude Code logs. Usage on claude.ai or on another computer is not counted",
+    pt: "estimativa: o Fable pode usar até metade do limite semanal; calculado a partir do % semanal e dos registros do Claude Code deste computador. Uso no claude.ai ou em outro computador não entra na conta",
+    es: "estimación: Fable puede usar hasta la mitad del límite semanal; calculado a partir del % semanal y de los registros de Claude Code de este equipo. El uso en claude.ai o en otro equipo no se cuenta",
+    fr: "estimation : Fable peut utiliser jusqu'à la moitié de la limite hebdomadaire ; calculée à partir du % hebdomadaire et des journaux Claude Code de cet ordinateur. L'usage sur claude.ai ou sur un autre ordinateur n'est pas compté",
+    de: "Schätzung: Fable darf bis zur Hälfte des Wochenlimits nutzen; berechnet aus dem Wochen-% und den Claude-Code-Protokollen dieses Computers. Nutzung auf claude.ai oder einem anderen Computer zählt nicht mit",
+    it: "stima: Fable può usare fino a metà del limite settimanale; calcolata dalla % settimanale e dai log di Claude Code di questo computer. L'uso su claude.ai o su un altro computer non è conteggiato",
+  };
+  for (const k in FABLE_EST_HINT) if (DICT[k]) DICT[k].fable_est_hint = FABLE_EST_HINT[k];
+
   // the statusLine source cannot show paid extra usage or per-model limits — say so where the source is chosen
   const SOURCE_SCOPE_NOTE = {
     en: "this source has no paid extra-usage or per-model limit data — those need the Anthropic endpoint",

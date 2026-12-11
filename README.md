@@ -38,6 +38,12 @@ On an Intel Mac, build from source.
 - **Per-model weekly caps** (e.g. the separate Fable limit) and the **paid
   extra-usage bar** (`$used / $limit`) right under the main bars, when your
   account has them
+- **Fable cap, estimated, on the default source too.** Max and Ultra let Fable
+  use up to half of the weekly limit. Claude Code's status line doesn't carry
+  that number, so the widget works it out from the weekly % and Fable's share
+  of this week's usage in your local logs, and shows it as `Fable · week ~80%`
+  (the `~` means estimate; usage on claude.ai or another computer isn't
+  counted). The terminal status line gets the same `Fable ~80%`
 - **Detailed mode**, organized in two time sections:
   - **Today** — the API value of today's Claude Code usage (what it would cost
     on the API — already included in a subscription, not an extra charge), a
@@ -158,7 +164,8 @@ automatically** writes it into `settings.json` for you (it backs the file up,
 merges rather than overwrites, asks before replacing an existing statusLine, and
 warns if `node` isn't on your PATH). The script also
 prints a usable status line (model + `5h 42% · 7d 18%`, or just `7d 18%` when
-your plan has no 5-hour window). Every open Claude Code **terminal
+your plan has no 5-hour window, plus `Fable ~80%` while the app is running and
+you used Fable this week). Every open Claude Code **terminal
 session** writes its own capture file and the widget **aggregates them** (highest
 reading in the current window wins), so running 20 sessions at once keeps the
 numbers fresh instead of flickering — it never dips below the truth. Trade-off: the
@@ -166,7 +173,8 @@ numbers only refresh **while a Claude Code session is generating** (idle session
 don't update, so the "updated HH:MM" line grows a `· 14m` age once it starts
 trailing), they don't include usage from the web/desktop apps, and this source
 carries no paid extra-usage or per-model
-limit data — those surfaces show as **N/A** in the detailed view (so you can tell
+limit data (the Fable cap is the one exception, estimated as above) — those
+surfaces show as **N/A** in the detailed view (so you can tell
 "none" apart from "this source can't see it") — to get real numbers there, switch
 to the **endpoint** source (opt-in, with the Terms caveat above).
 

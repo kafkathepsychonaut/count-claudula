@@ -288,8 +288,10 @@ function renderLimits(u) {
     track.appendChild(fill);
     const v = document.createElement('span');
     v.className = 'lv ' + lvl; // theme-aware semantic colors via CSS vars
-    v.textContent = l.percent + '%';
-    row.title = fmtCountdown(l.resetsAt);
+    // estimated rows (the Fable cap on the statusLine source) wear a "~" and
+    // say what they're built from, so nobody reads them as Anthropic's figure
+    v.textContent = (l.estimated ? '~' : '') + l.percent + '%';
+    row.title = fmtCountdown(l.resetsAt) + (l.estimated ? '\n' + t('fable_est_hint') : '');
     row.append(k, track, v);
     // a limit that's half gone deserves its reset time in plain sight,
     // not behind a hover tooltip

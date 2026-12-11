@@ -148,18 +148,20 @@ function cacheFilePath() { return cacheDir ? path.join(cacheDir, 'jsonl-cache.js
 // unchanged transcript is never re-read within the day, so a price update that
 // kept the version would show today's and the week's numbers at the old prices.
 // v3: the 2026-12 price table (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
-const CACHE_V = 3;
+// v4: every record carries its tier and timestamp (the Fable-cap estimate needs
+// cost per model inside the weekly window, which doesn't start at midnight).
+const CACHE_V = 4;
 
 // One record per billed response, as positional arrays — this cache is
 // rewritten every few seconds while a session streams, and a week of heavy use
 // is thousands of records, so field names would dominate the file size.
-//   today: [key, output, cost, savings, tier, input, cacheRead, cacheWrite, project]
-//   week:  [key, output, cost, dayIdx]
-// Week rows carry only what the sparkline needs; today's rows carry the full
-// breakdown. Both keep `output` because that is what picks the winner between
+//   today: [key, output, cost, savings, tier, input, cacheRead, cacheWrite, project, ts]
+//   week:  [key, output, cost, dayIdx, tier, ts]
+// Week rows carry what the sparkline and the Fable-cap estimate need; today's
+// rows carry the full breakdown. Both keep `output` because that is what picks the winner between
 // duplicates (see todayUsage).
-const TODAY_REC_LEN = 9;
-const WEEK_REC_LEN = 4;
+const TODAY_REC_LEN = 10;
+const WEEK_REC_LEN = 6;
 
 // v1 cached one pre-summed total per file, which cannot be deduplicated after
 // the fact; v2 caches the per-response records instead. The version gate above
@@ -168,7 +170,7 @@ const WEEK_REC_LEN = 4;
 function validRec(r, len) {
   if (!Array.isArray(r) || r.length !== len || typeof r[0] !== 'string') return false;
   for (let i = 1; i < len; i++) {
-    if (len === TODAY_REC_LEN && (i === 4 || i === 8)) {
+    if ((len === TODAY_REC_LEN && (i === 4 || i === 8)) || (len === WEEK_REC_LEN && i === 4)) {
       if (r[i] !== null && typeof r[i] !== 'string') return false; // tier, project path
     } else if (!Number.isFinite(r[i])) return false;
   }
@@ -329,7 +331,7 @@ async function aggregateFile(fp, todayMs, weekMs, dayIdx) {
       // (clock-edge stragglers) is skipped so the total always matches the buckets
       const idx = dayIdx[localDayKey(when)];
       if (idx == null) continue;
-      recs.set(key, { out, isToday: false, r: [key, out, lineCost, idx] });
+      recs.set(key, { out, isToday: false, r: [key, out, lineCost, idx, tierOf(msg.model), ts] });
       continue;
     }
 
@@ -339,7 +341,7 @@ async function aggregateFile(fp, todayMs, weekMs, dayIdx) {
     const savings = mult * (cr * (p.in - p.read) - w1 * (p.w1 - p.in) - w5 * (p.w5 - p.in)) / 1e6;
     recs.set(key, {
       out, isToday: true,
-      r: [key, out, lineCost, savings, tierOf(msg.model), inp, cr, cwTot, projectKeyOf(j.cwd)],
+      r: [key, out, lineCost, savings, tierOf(msg.model), inp, cr, cwTot, projectKeyOf(j.cwd), ts],
     });
   }
   const today = [];
@@ -419,8 +421,10 @@ async function todayUsage() {
   let savings = 0;
   let weekCost = 0;
   const weekDays = [0, 0, 0, 0, 0, 0, 0];
+  const recent = [];
 
   for (const { r, isToday } of chosen.values()) {
+    recent.push(isToday ? [r[9], r[4], r[2]] : [r[5], r[4], r[2]]); // [ts, tier, cost]
     if (!isToday) {
       weekCost += r[2];
       weekDays[r[3]] += r[2];
@@ -441,13 +445,30 @@ async function todayUsage() {
   // average over days that actually had activity — dividing by a flat 7
   // understates the figure for anyone with fewer days of history
   const activeDays = weekDays.filter((c) => c > 0).length;
+  lastRecent = recent;
   return {
     at: Date.now(), totals, cost, savings, byModel, byProject,
     week: { cost: weekCost, avgPerDay: weekCost / Math.max(1, activeDays), days: weekDays, activeDays },
   };
 }
 
-module.exports = { todayUsage, setCacheDir, flushCache };
+// Cost per model since `sinceMs`, from the last todayUsage() scan (which
+// covers today plus the 7 days before it, so any weekly window fits).
+// { fable, total } in API dollars; null before the first scan.
+let lastRecent = null;
+function tierCostSince(sinceMs) {
+  if (!lastRecent) return null;
+  let fable = 0;
+  let total = 0;
+  for (const [ts, tier, cost] of lastRecent) {
+    if (ts < sinceMs) continue;
+    total += cost;
+    if (tier === 'fable') fable += cost;
+  }
+  return { fable, total };
+}
+
+module.exports = { todayUsage, setCacheDir, flushCache, tierCostSince };
 
 if (require.main === module) {
   todayUsage().then((r) => {
