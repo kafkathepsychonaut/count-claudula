@@ -1028,6 +1028,13 @@
   };
   for (const k in AVG7_V2) if (DICT[k]) DICT[k].avg_7d = AVG7_V2[k];
 
+  // banner after the app started on a new version (other locales fall back to en)
+  const UPDATED_TXT = {
+    en: ["updated to", "what's new"], pt: ["atualizado pra", "o que mudou"], es: ["actualizado a", "novedades"],
+    fr: ["mis à jour en", "nouveautés"], de: ["aktualisiert auf", "was ist neu"], it: ["aggiornato a", "novità"],
+  };
+  for (const k in UPDATED_TXT) if (DICT[k]) { DICT[k].update_done = UPDATED_TXT[k][0]; DICT[k].whats_new = UPDATED_TXT[k][1]; }
+
   // the "~" Fable row on the statusLine source is an estimate, not Anthropic's number (other locales fall back to en)
   const FABLE_EST_HINT = {
     en: "estimate: Fable may use up to half of the weekly limit; worked out from the weekly % and this computer's Claude Code logs. Usage on claude.ai or on another computer is not counted",

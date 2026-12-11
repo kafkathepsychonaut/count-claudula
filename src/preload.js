@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('claudeCount', {
   onTheme: (cb) => ipcRenderer.on('ui:theme', (_e, th) => cb(th)),
   onUpdate: (cb) => ipcRenderer.on('update:state', (_e, data) => cb(data)),
   onModeSet: (cb) => ipcRenderer.on('ui:modeset', (_e, m) => cb(m)),
+  onPlan: (cb) => ipcRenderer.on('ui:plan', (_e, p) => cb(p)),
   // renderer -> main
   refresh: () => ipcRenderer.send('ui:refresh'),
   autoRefresh: () => ipcRenderer.send('ui:autorefresh'),
@@ -24,6 +25,7 @@ contextBridge.exposeInMainWorld('claudeCount', {
   updatePage: () => ipcRenderer.send('ui:update-page'),
   updateRestart: () => ipcRenderer.send('ui:update-restart'),
   updateDismiss: () => ipcRenderer.send('ui:update-dismiss'),
+  whatsNew: () => ipcRenderer.send('ui:whats-new'),
   hide: () => ipcRenderer.send('ui:hide'),
   quit: () => ipcRenderer.send('ui:quit'),
   openSettings: () => ipcRenderer.send('ui:settings'),

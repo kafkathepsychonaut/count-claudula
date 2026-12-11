@@ -5,6 +5,7 @@ const path = require('path');
 const { fetchUsage, credPath } = require('./usage');
 const { todayUsage, setCacheDir, flushCache, tierCostSince } = require('./usage-jsonl');
 const { fableShare, fablePercent, windowStartMs } = require('./fable-estimate');
+const { readPlan, hasFableCap } = require('./claude-plan');
 const { readStatusline, ensureCaptureScript, captureCommand, isCaptureFileName } = require('./usage-statusline');
 const claudeSettings = require('./claude-settings');
 const { makeTrayIcon, makeMenuBarIcon } = require('./icon');
@@ -59,6 +60,10 @@ let updateAvailable = false; // a newer release exists (metadata only, nothing d
 let updateSnoozed = false;   // banner dismissed for this version (tray still offers it)
 let updateDownloading = false;
 let updateReady = false;     // downloaded; "update & restart" shows in tray + widget banner
+// The app just started on a newer version than last time: the banner says so
+// and links to that version's release notes until clicked or dismissed. Without
+// it an update was silent — the user had no way to learn what changed.
+let updatedNotice = null;    // { from, to } | null
 let updateVersion = '';      // version string of the offered update
 let updateProgress = 0;      // download % for the widget banner
 let rlBackoff = 0;           // growing backoff when the endpoint returns 429
@@ -438,7 +443,7 @@ function createWindow() {
     if (!menuBarMode()) win.show();
     // onboard: fresh install that never dismissed the first-run setup card —
     // the renderer only shows it if the statusline source also reports needsSetup
-    win.webContents.send('ui:init', { collapsed, mode, extMore, locale: effectiveLocale(), theme: getSettings().theme, onboard: !loadState().onboarded, noFiveHour });
+    win.webContents.send('ui:init', { collapsed, mode, extMore, locale: effectiveLocale(), theme: getSettings().theme, onboard: !loadState().onboarded, noFiveHour, plan: currentPlan() });
     if (lastGood) win.webContents.send('usage:update', lastGood);
     if (lastError) win.webContents.send('usage:error', lastError);
     if (lastTokens) win.webContents.send('tokens:update', lastTokens);
@@ -572,6 +577,23 @@ function fetchTokens() {
   return tokensInFlight;
 }
 
+// ---- Plan (see claude-plan.js) ----
+// Re-read every 10 minutes: a plan change shows up without a restart, and the
+// file is small. The widget is told only when the plan actually changed.
+const PLAN_REFRESH_MS = 10 * 60 * 1000;
+let plan = null;
+let planAt = 0;
+function currentPlan() {
+  if (Date.now() - planAt > PLAN_REFRESH_MS) {
+    const next = readPlan();
+    planAt = Date.now();
+    const changed = JSON.stringify(next) !== JSON.stringify(plan);
+    plan = next;
+    if (changed && win) win.webContents.send('ui:plan', plan);
+  }
+  return plan;
+}
+
 // ---- Estimated Fable cap (statusLine source only; see fable-estimate.js) ----
 // The share of the week that went to Fable moves slowly, so it is recomputed at
 // most once a minute (one cached JSONL scan); the live seven_day% from each
@@ -590,7 +612,8 @@ function refreshFableShare(windowStart) {
     .then(() => {
       const costs = tierCostSince(windowStart);
       if (!costs) return;
-      fableEst = { share: fableShare(costs), windowStart, at: Date.now() };
+      // plans without the 50% Fable rule get no estimate, in the widget or the terminal
+      fableEst = { share: hasFableCap(currentPlan()) ? fableShare(costs) : null, windowStart, at: Date.now() };
       const tmp = fableFile() + '.' + process.pid + '.tmp';
       try {
         fs.writeFileSync(tmp, JSON.stringify({ at: fableEst.at, windowStart, share: fableEst.share }));
@@ -614,6 +637,7 @@ function applyFableEstimate(usage) {
   if (!ws) return false;
   if (fableEst.windowStart !== ws || Date.now() - fableEst.at > FABLE_REFRESH_MS) refreshFableShare(ws);
   if (fableEst.windowStart !== ws) return false; // previous week's share: never mix
+  if (!hasFableCap(currentPlan())) return false;
   const percent = fablePercent(sd.utilization, fableEst.share);
   if (percent == null) return false;
   usage.limits.push({
@@ -948,6 +972,9 @@ function rebuildTrayMenu() {
     { label: i18n.t(L, 'tray_settings'), click: openSettings },
     { label: i18n.t(L, 'set_donate'), click: () => shell.openExternal(DONATE_URL) },
   ];
+  if (updatedNotice) {
+    items.push({ type: 'separator' }, { label: i18n.t(L, 'update_done') + ' v' + updatedNotice.to + ' · ' + i18n.t(L, 'whats_new'), click: openWhatsNew });
+  }
   if (updateReady) {
     items.push({ type: 'separator' }, { label: i18n.t(L, 'update_restart'), click: installUpdate });
   } else if (updateAvailable && !updateDownloading) {
@@ -964,12 +991,38 @@ function rebuildTrayMenu() {
 }
 
 // ---- Update UI (tray + in-widget banner) ----
+// Called once at boot. Installs from before 1.6.2 never stored the version
+// they ran, so an existing state file without one counts as "updated" too
+// (a fresh install has no state file and gets no notice).
+function detectJustUpdated() {
+  const st = loadState();
+  const cur = app.getVersion();
+  const prev = typeof st.lastRunVersion === 'string' ? st.lastRunVersion : null;
+  const existing = Object.keys(st).length > 0;
+  if (prev !== cur) saveState({ lastRunVersion: cur });
+  if (prev ? prev !== cur : (existing && st.updateNoticeSeen !== cur)) {
+    updatedNotice = { from: prev, to: cur };
+  }
+}
+function clearUpdatedNotice() {
+  if (!updatedNotice) return;
+  saveState({ updateNoticeSeen: updatedNotice.to });
+  updatedNotice = null;
+  syncUpdateUi();
+}
+function openWhatsNew() {
+  const v = updatedNotice ? updatedNotice.to : app.getVersion();
+  shell.openExternal(RELEASES_URL.replace(/\/latest$/, '/tag/v' + v)).catch(() => {});
+  clearUpdatedNotice();
+}
+
 function updateUiState() {
   if (updateReady) return { state: 'ready', version: updateVersion };
   if (updateDownloading) return { state: 'downloading', version: updateVersion, percent: updateProgress };
   // `manual` = clicking opens the releases page instead of downloading in place.
   // On macOS that's the only honest offer; 'downloading'/'ready' never occur there.
   if (updateAvailable && !updateSnoozed) return { state: 'available', version: updateVersion, manual: manualUpdate() };
+  if (updatedNotice) return { state: 'updated', version: updatedNotice.to };
   return { state: 'none' };
 }
 // Keep both surfaces in sync. Download progress skips the tray rebuild —
@@ -1185,7 +1238,9 @@ ipcMain.on('ui:height', (_e, h) => setExtHeight(h));
 ipcMain.on('ui:update-download', startUpdateDownload);
 ipcMain.on('ui:update-page', openReleasesPage);
 ipcMain.on('ui:update-restart', installUpdate);
+ipcMain.on('ui:whats-new', openWhatsNew);
 ipcMain.on('ui:update-dismiss', () => {
+  if (updateUiState().state === 'updated') { clearUpdatedNotice(); return; }
   // banner-only snooze for this version — the tray menu keeps offering it
   if (!updateAvailable || updateDownloading || updateReady) return;
   saveState({ snoozedVersion: updateVersion });
@@ -1299,6 +1354,7 @@ if (!gotLock) {
     if (process.platform === 'win32') app.setAppUserModelId('com.countclaudula.app');
     setCacheDir(app.getPath('userData')); // JSONL aggregation survives restarts
     migrateLegacyState();
+    detectJustUpdated();
     resolveSourceOnce(); // settle the data source before anything else can write state
     restorePaceSamples();  // warm the burn-rate buffer so the hint isn't blank after a restart
     noFiveHour = loadState().noFiveHour === true; // last known plan shape: first paint has no 5h row on Ultra

@@ -44,6 +44,14 @@ On an Intel Mac, build from source.
   of this week's usage in your local logs, and shows it as `Fable · week ~80%`
   (the `~` means estimate; usage on claude.ai or another computer isn't
   counted). The terminal status line gets the same `Fable ~80%`
+- **Knows your plan.** The plan name (Pro / Max / Ultra) is read from Claude
+  Code's own profile cache on disk (no credential, no network) and shown next
+  to the weekly bar; the Fable estimate only appears on plans that have the
+  50% rule (Max and Ultra)
+- **Tells you when it updated.** After the app starts on a new version, a
+  banner says `updated to v1.6.2 · what's new` and opens that version's notes;
+  ✕ hides it. While the widget is collapsed to the pill, a small dot marks an
+  update waiting or just installed
 - **Detailed mode**, organized in two time sections:
   - **Today** — the API value of today's Claude Code usage (what it would cost
     on the API — already included in a subscription, not an extra charge), a

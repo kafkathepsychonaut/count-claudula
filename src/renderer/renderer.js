@@ -125,13 +125,15 @@ function renderUpdate() {
   const upd = $('upd');
   if (!updState) { upd.classList.remove('dismissable'); return; }
   let label;
-  if (updState.state === 'ready') label = updConfirm ? t('update_confirm') : t('update_restart');
+  if (updState.state === 'updated') label = t('update_done') + ' v' + updState.version + ' · ' + t('whats_new');
+  else if (updState.state === 'ready') label = updConfirm ? t('update_confirm') : t('update_restart');
   else if (updState.state === 'downloading') label = t('updating') + (updState.percent ? ' ' + updState.percent + '%' : '');
   // manual (macOS): the click opens the download page, so the label must not
   // promise an install the app can't perform
   else label = t(updState.manual ? 'update_get' : 'update_download') + (updState.version ? ' · v' + updState.version : '');
   $('upd-label').textContent = label;
-  upd.classList.toggle('dismissable', updState.state === 'available');
+  upd.classList.toggle('dismissable', updState.state === 'available' || updState.state === 'updated');
+  upd.classList.toggle('done', updState.state === 'updated');
 }
 
 // Content-driven window height: the visible content varies (update banner,
@@ -433,7 +435,8 @@ function startCountdown() {
 }
 
 // ---- IPC ----
-api.onInit(({ collapsed, mode, extMore, locale, theme, onboard, noFiveHour }) => {
+api.onInit(({ collapsed, mode, extMore, locale, theme, onboard, noFiveHour, plan }) => {
+  applyPlanTag(plan);
   document.body.classList.toggle('collapsed', !!collapsed);
   onboardPending = !!onboard;
   applyPlan(!!noFiveHour); // before the first render: no empty 5h bar flashing on Ultra
@@ -446,6 +449,12 @@ api.onInit(({ collapsed, mode, extMore, locale, theme, onboard, noFiveHour }) =>
 api.onLocale((loc) => applyI18n(loc));
 api.onTheme((th) => applyTheme(th));
 api.onModeSet((m) => { applyMode(m); reportHeight(); }); // tray-initiated mode change
+
+function applyPlanTag(p) {
+  $('plan-tag').textContent = (p && p.name) ? p.name : '';
+  reportHeight();
+}
+api.onPlan(applyPlanTag);
 
 api.onUpdate((u) => {
   updState = (u && u.state && u.state !== 'none') ? u : null;
@@ -717,6 +726,7 @@ $('status').addEventListener('click', () => {
 $('btn-hide').addEventListener('click', () => api.hide());
 $('upd').addEventListener('click', () => {
   if (!updState) return;
+  if (updState.state === 'updated') { api.whatsNew(); return; }
   if (updState.state === 'ready') {
     // restarting kills whatever the user is doing — require a second click
     if (updConfirm) { clearTimeout(updConfirm); updConfirm = null; api.updateRestart(); return; }
@@ -729,7 +739,7 @@ $('upd').addEventListener('click', () => {
 });
 $('upd-x').addEventListener('click', (e) => {
   e.stopPropagation();
-  if (updState && updState.state === 'available') api.updateDismiss();
+  if (updState && (updState.state === 'available' || updState.state === 'updated')) api.updateDismiss();
 });
 $('btn-settings').addEventListener('click', () => api.openSettings());
 $('btn-mode').addEventListener('click', () => {
