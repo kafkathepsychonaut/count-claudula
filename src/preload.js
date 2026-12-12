@@ -27,7 +27,6 @@ contextBridge.exposeInMainWorld('claudeCount', {
   updateDismiss: () => ipcRenderer.send('ui:update-dismiss'),
   whatsNew: () => ipcRenderer.send('ui:whats-new'),
   hide: () => ipcRenderer.send('ui:hide'),
-  quit: () => ipcRenderer.send('ui:quit'),
   openSettings: () => ipcRenderer.send('ui:settings'),
   onboarded: () => ipcRenderer.send('ui:onboarded'),
   // settings

@@ -26,11 +26,4 @@ function credPath()     { return path.join(configDir(), '.credentials.json'); }
 function projectsDir()  { return path.join(configDir(), 'projects'); }
 function settingsPath() { return path.join(configDir(), 'settings.json'); }
 
-// True when the config dir came from CLAUDE_CONFIG_DIR rather than the default.
-// Useful for diagnostics ("we're reading somewhere unusual") without making
-// every caller re-derive the comparison.
-function isRelocated() {
-  return configDir() !== path.join(os.homedir(), '.claude');
-}
-
-module.exports = { configDir, credPath, projectsDir, settingsPath, isRelocated };
+module.exports = { configDir, credPath, projectsDir, settingsPath };

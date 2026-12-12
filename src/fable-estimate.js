@@ -52,4 +52,4 @@ function windowStartMs(resetsAt) {
   return Number.isFinite(t) ? t - WEEK_MS : null;
 }
 
-module.exports = { fableShare, fablePercent, windowStartMs, FABLE_WEIGHT, FABLE_CAP_SHARE };
+module.exports = { fableShare, fablePercent, windowStartMs };

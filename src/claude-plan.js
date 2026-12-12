@@ -60,4 +60,4 @@ function hasFableCap(plan) {
   return !plan || !plan.key || plan.key === 'max' || plan.key === 'ultra';
 }
 
-module.exports = { readPlan, planKey, hasFableCap };
+module.exports = { readPlan, hasFableCap };

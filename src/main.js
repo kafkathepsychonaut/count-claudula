@@ -383,7 +383,7 @@ function applyStartup() {
 // navigation, which would hand a dropped remote page the entire
 // window.claudeCount API: statuslineApply() rewrites another application's
 // settings.json, settingsSet('source','endpoint') switches on the ban-risk data
-// source, quit() kills the app. On top of that the widget is never destroyed
+// source. On top of that the widget is never destroyed
 // (close only hides it), so a single stray drop bricked it until relaunch.
 // Pin both windows to the file they were loaded with: nothing navigates them,
 // nothing opens a child window from them. (The renderers also swallow
@@ -1252,7 +1252,6 @@ ipcMain.on('ui:settings', openSettings);
 ipcMain.on('ui:onboarded', () => saveState({ onboarded: true }));
 ipcMain.on('ui:donate', () => shell.openExternal(DONATE_URL));
 ipcMain.on('ui:hide', () => { if (win) win.hide(); });
-ipcMain.on('ui:quit', () => { quitting = true; app.quit(); });
 
 ipcMain.handle('settings:get', () => ({
   settings: getSettings(),

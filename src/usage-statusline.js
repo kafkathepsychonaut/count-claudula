@@ -60,7 +60,6 @@ const SUBSCRIBER_LATCH_MS = 3 * 60 * 60 * 1000;
 // interval can't decay the latch on its first poll after waking.
 const SUBSCRIBER_LATCH_MIN_READS = 3;
 
-function captureFile(userData) { return path.join(userData, 'statusline.json'); }
 function scriptFile(userData) { return path.join(userData, 'statusline-capture.js'); }
 
 // True for a persisted capture file — the legacy single file or a per-session
@@ -407,4 +406,4 @@ function readStatusline(userData, opts) {
   };
 }
 
-module.exports = { readStatusline, ensureCaptureScript, captureCommand, captureFile, isCaptureFileName };
+module.exports = { readStatusline, ensureCaptureScript, captureCommand, isCaptureFileName };

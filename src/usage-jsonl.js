@@ -46,10 +46,6 @@ const PRICE = {
 // is priced on its own.
 const HAIKU55_LONG_PROMPT = 100000;
 
-// (Sonnet 5 used to be billed $3/$15 from 2026-09-01, when its launch price was
-// due to end. Anthropic kept $2/$10 as the standard price instead, so that
-// rollover is gone — with it, every Sonnet 5 line since September read 1.5x high.)
-
 function tierOf(model) {
   const m = String(model || '').toLowerCase();
   if (m.includes('fable') || m.includes('mythos')) return 'fable';

@@ -28,7 +28,7 @@ function makePng(size, paint) {
   const stride = size * 4;
   const raw = Buffer.alloc((stride + 1) * size); // +1 filter byte per scanline
   for (let y = 0; y < size; y++) {
-    raw[y * (stride + 1)] = 0; // filtro None
+    raw[y * (stride + 1)] = 0; // filter: None
     for (let x = 0; x < size; x++) {
       const [r, g, b, a] = paint(x, y);
       const o = y * (stride + 1) + 1 + x * 4;

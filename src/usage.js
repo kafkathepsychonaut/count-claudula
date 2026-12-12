@@ -283,5 +283,5 @@ if (require.main === module) {
       console.log(u.noFiveHour ? '5h : none on this plan' : f(u.fiveHour, '5h '));
       console.log(f(u.sevenDay, '7d '));
     })
-    .catch((e) => { console.error('ERRO:', e.message); process.exit(1); });
+    .catch((e) => { console.error('ERROR:', e.message); process.exit(1); });
 }
