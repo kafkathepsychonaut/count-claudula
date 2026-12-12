@@ -1,9 +1,6 @@
 'use strict';
-// Single source of truth for where Claude Code keeps its files. Three modules
-// used to each derive this themselves and they didn't agree: usage.js and
-// usage-jsonl.js honoured CLAUDE_CONFIG_DIR, claude-settings.js hardcoded
-// ~/.claude — so one-click statusLine setup could write a settings.json that
-// Claude Code never reads, and report success doing it.
+// Single source of truth for where Claude Code keeps its files. Every module that
+// needs one of these paths gets it here, so they can't disagree.
 //
 // Resolution order:
 //   1. CLAUDE_CONFIG_DIR from our own environment

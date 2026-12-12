@@ -5,25 +5,22 @@
 // web/desktop don't log locally. "API-equivalent" cost using current per-model
 // prices + cache tiers.
 //
-// DEDUPE is the correctness property this module lives or dies by. The same
-// response appears in the transcripts many times over: one line per content
-// block, one per streaming checkpoint, and a verbatim re-copy of the whole
-// history whenever a session is resumed or forked. Summing lines counted all of
-// them — today's figure ran ~2.5x high. Records are keyed by response identity
-// and the winner is the copy with the MAX output_tokens (the checkpoints grow,
-// so first-wins would undercount as badly as summing overcounts). That is also
-// why the on-disk cache stores per-response records rather than per-file totals:
-// a pre-summed total cannot be deduplicated against another file afterwards.
+// DEDUPE: the same response appears in the transcripts many times over, one line per
+// content block, one per streaming checkpoint, and a verbatim re-copy of the whole
+// history whenever a session is resumed or forked. Records are keyed by response
+// identity and the winner is the copy with the MAX output_tokens (the checkpoints
+// grow, so first-wins would undercount). That is also why the on-disk cache stores
+// per-response records rather than per-file totals: a pre-summed total cannot be
+// deduplicated against another file afterwards.
 
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
 // US$ per 1M tokens, from platform.claude.com/docs/en/about-claude/pricing
-// (checked 2026-12-09). Cache writes are still 1.25x (5m) and 2x (1h) the input
-// price on every model, but cache READS stopped being a flat 0.1x: 0.025x on
-// Fable/Mythos 5.1 and 5.2, 0.05x on Opus 5.5 and Sonnet 5.5, 0.1x on the rest.
-// So every row carries its own read price instead of deriving it.
+// (checked 2026-12-09). Cache writes are 1.25x (5m) and 2x (1h) the input price on
+// every model. Cache reads vary: 0.025x on Fable/Mythos 5.1 and 5.2, 0.05x on Opus
+// 5.5 and Sonnet 5.5, 0.1x on the rest, so every row carries its own read price.
 const PRICE = {
   fable52:  { in: 8,   out: 40,  read: 0.2,  w5: 10,    w1: 16 },   // Fable / Mythos 5.2
   fable51:  { in: 10,  out: 50,  read: 0.25, w5: 12.5,  w1: 20 },   // Fable / Mythos 5.1
@@ -120,10 +117,8 @@ function costMultiplier(usage, model) {
   return mult;
 }
 
-// Shared resolver: reading process.env directly here missed a CLAUDE_CONFIG_DIR
-// exported from a shell profile, because a GUI-launched app never inherits one —
-// so the token pane silently scanned an empty ~/.claude and reported "no
-// activity" while Claude Code wrote transcripts elsewhere.
+// Shared resolver: a GUI-launched app doesn't inherit a CLAUDE_CONFIG_DIR exported
+// from a shell profile, so process.env alone isn't enough here.
 const { projectsDir } = require('./claude-paths');
 
 // Per-file cache keyed by size+mtime, so unchanged files aren't re-read every poll
@@ -143,9 +138,6 @@ function cacheFilePath() { return cacheDir ? path.join(cacheDir, 'jsonl-cache.js
 // wholesale. Records store each response's cost already computed, and an
 // unchanged transcript is never re-read within the day, so a price update that
 // kept the version would show today's and the week's numbers at the old prices.
-// v3: the 2026-12 price table (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
-// v4: every record carries its tier and timestamp (the Fable-cap estimate needs
-// cost per model inside the weekly window, which doesn't start at midnight).
 const CACHE_V = 4;
 
 // One record per billed response, as positional arrays — this cache is
@@ -159,10 +151,6 @@ const CACHE_V = 4;
 const TODAY_REC_LEN = 10;
 const WEEK_REC_LEN = 6;
 
-// v1 cached one pre-summed total per file, which cannot be deduplicated after
-// the fact; v2 caches the per-response records instead. The version gate above
-// discards a v1 file wholesale rather than reading its {agg, weekCost} shape as
-// an empty v2 entry, which would silently report $0.00 after an upgrade.
 function validRec(r, len) {
   if (!Array.isArray(r) || r.length !== len || typeof r[0] !== 'string') return false;
   for (let i = 1; i < len; i++) {
@@ -394,7 +382,7 @@ async function todayUsage() {
   // Resolve duplicates across every file before summing anything. Highest
   // output_tokens wins: Claude Code appends a line per streaming checkpoint, so
   // the early copies of a response carry a PARTIAL output count (5 tokens) and
-  // only the last carries the real one (2327) — first-wins would gut the output
+  // only the last carries the real one (2327) — first-wins would cut the output
   // figure. Max is order-independent, so a file served from cache and the same
   // file re-parsed settle on the same record, and a forked copy of a session
   // agrees with its original no matter which is walked first.

@@ -27,7 +27,7 @@ const POLL_STATUSLINE_MS = 60 * 1000; // statusLine is a LOCAL file read (no rat
 const POLL_ERROR_MS = 90 * 1000;    // 90s for NETWORK error (429 uses its own exponential backoff)
 // Circuit breaker: this many consecutive server 4xx rejections (other than 429)
 // and we stop hitting the endpoint instead of hammering one that said no — if
-// Anthropic ever closes or changes it, the widget must go quiet, not loud.
+// Anthropic ever closes or changes it, the widget must stop calling.
 // A manual refresh, a credential rewrite by Claude Code, or unlock/resume allows
 // ONE new attempt; a 429/529 means the endpoint is alive (just throttling), so
 // it fully re-arms the breaker. While tripped, extended mode keeps ticking
@@ -61,8 +61,7 @@ let updateSnoozed = false;   // banner dismissed for this version (tray still of
 let updateDownloading = false;
 let updateReady = false;     // downloaded; "update & restart" shows in tray + widget banner
 // The app just started on a newer version than last time: the banner says so
-// and links to that version's release notes until clicked or dismissed. Without
-// it an update was silent — the user had no way to learn what changed.
+// and links to that version's release notes until clicked or dismissed.
 let updatedNotice = null;    // { from, to } | null
 let updateVersion = '';      // version string of the offered update
 let updateProgress = 0;      // download % for the widget banner
@@ -103,14 +102,10 @@ function computePace(usage) {
   const rk = windowKey(w.resetsAt);
   const last = paceSamples[paceSamples.length - 1];
   // Only a genuine window ROLL invalidates the slope, and the reset boundary is
-  // what proves one: a roll moves it by ~5h. A falling utilization does NOT —
-  // the statusline aggregate is the MAX across sessions fresher than 2h, so when
-  // the session holding the high value crosses that cutoff the number drops back
-  // to a surviving session's frozen, lower reading with no reset in sight.
-  // Wiping there erased a genuine hot warning AND re-seeded the buffer at the
-  // understated value; the next API response then snapped it back up and that
-  // artificial jump was read as real burn (a wild perHour and a false "you'll
-  // hit the limit before reset"). Only fall back to the utilization test when
+  // what proves one: a roll moves it by ~5h. A falling utilization does NOT: the
+  // statusline aggregate is the MAX across sessions fresher than 2h, so when the
+  // session holding the high value crosses that cutoff the number drops back to
+  // another session's older, lower reading. Use the utilization test only when
   // there's no reset boundary to compare (endpoint payloads without resets_at).
   const rolled = !!last && ((last.r && rk) ? last.r !== rk : w.utilization < last.u - 1);
   if (rolled) paceSamples = [];
@@ -130,12 +125,10 @@ function computePace(usage) {
   // than vanishing — the hint stays visible almost all the time once it's warm.
   const perHour = Math.max(0, (cur.u - first.u) / (spanMs / 3600000));
   // Time-to-reset is measured against the WALL CLOCK, never `now`. With the
-  // statusline source `now` is the newest capture's timestamp, and that stops
-  // advancing the moment every Claude Code session goes idle — while
-  // readStatusline keeps succeeding for up to 2h. Measuring from that frozen
-  // instant kept comparing the pace against runway that had already elapsed, so
-  // the widget sat on a red "hot" warning while the user did nothing, and went
-  // on asserting it after the reset had already passed.
+  // statusline source `now` is the newest capture's timestamp, which stops
+  // advancing once every Claude Code session goes idle, while readStatusline keeps
+  // succeeding for up to 2h: the runway would look longer than it is and a "hot"
+  // warning would outlive the reset.
   const hoursToReset = w.resetsAt ? (new Date(w.resetsAt).getTime() - wall) / 3600000 : 0;
   const hoursTo100 = perHour > 0 ? (100 - cur.u) / perHour : Infinity;
   return {
@@ -192,44 +185,20 @@ function migrateLegacyState() {
   } catch (_) { /* fresh defaults are an acceptable fallback */ }
 }
 
-// The default data source flipped to 'statusline' (ToS-clean) in v1.4.0. An
-// install from BEFORE the flip was silently using the endpoint; don't yank it
-// out from under them into a source that needs manual setup — pin 'endpoint'
-// once for those. Everyone else gets the new default.
+// Settles the data source once per install. 'statusline' (ToS-clean) has been the
+// default since v1.4.0; 'endpoint' needs the user's explicit consent, which the ToS
+// gate records as `endpointConsent`.
 //
-// THE TRAP, for whoever touches this next: "state.json exists" is NOT "installed
-// before the flip", and reading it that way (the original guard) silently moved
-// essentially every fresh v1.4 install onto the ToS-violating endpoint on its
-// SECOND launch, bypassing the app's own consent dialog. A fresh install never
-// persists settings.source — getSettings() only COMPUTES the 'statusline'
-// default, and statusline:apply skips writing it for exactly that reason — yet
-// state.json appears within seconds of first run for unrelated reasons
-// (ui:onboarded from every path through the first-run card, x/y on a window
-// drag, paceSamples + sawStatuslineRateLimits on every successful poll).
+// An 'endpoint' pin without that mark was written by an older version's migration,
+// not chosen by the user, so it moves to 'statusline' once and `endpointResetAt`
+// tells Settings to explain why. Picking the endpoint again goes through the gate
+// and sticks.
 //
-// There is NO heuristic that separates the two populations, and trying was the
-// second mistake. A pre-flip upgrader and a bug-flipped v1.4 install both end up
-// with exactly `settings.source: 'endpoint'` written by this same function — the
-// files are byte-identical. (The previous attempt keyed off persisted
-// paceSamples, which only exists from v1.3.4 on, so 13 of the 14 pre-flip tags
-// would have been pushed the other way.)
+// Don't infer "installed before v1.4.0" from state.json existing: a fresh install
+// writes that file within seconds of its first run.
 //
-// So stop guessing and ask a question that HAS an answer: did the user ever pass
-// the ToS gate for this source? That gate is the only place endpoint use is
-// consented to, and from now on answering it persists `endpointConsent`. An
-// 'endpoint' pin without that marker was never consented to by anybody — it was
-// written by a migration, in both populations — so it gets moved to the clean
-// source once, and `endpointResetAt` tells Settings to explain why.
-//
-// That deliberately also moves genuine pre-flip endpoint users. It's the right
-// call, not just the safe one: they never consented either (the endpoint was
-// simply the only source back then, before its Terms status was understood).
-// Recovery is one click through the gate, and now they find out it happened —
-// which is precisely what the original bug denied everyone.
-//
-// The decision is written down before anything else can create state.json, so it
-// runs exactly once per install. Runs after migrateLegacyState() so a
-// legacy-migrated user counts as existing.
+// Runs after migrateLegacyState(), so a legacy-migrated user counts as existing, and
+// persists its answer before anything else can create state.json.
 function resolveSourceOnce() {
   try {
     const s = loadState();
@@ -246,14 +215,11 @@ function resolveSourceOnce() {
 }
 
 // A read that FAILED is not an empty state. saveState() merges its patch over
-// whatever loadState() returned, so one transient EBUSY/EPERM (Windows AV or a
-// backup holding state.json open for a moment) used to make the very next write
-// persist ONLY the patch — permanently discarding position, theme, language,
-// startWithOS, onboarded, snoozedVersion and settings.source. And every
-// successful poll writes paceSamples, so the exposure was continuous.
-// So: ENOENT means "no state yet, start fresh" and is safe to write over;
-// anything else means "we don't know what's in there" and blocks the merge
-// until a read succeeds again (the next poll retries seconds later).
+// whatever loadState() returned, so treating a transient EBUSY/EPERM (Windows AV or
+// a backup holding state.json open) as empty would persist ONLY the patch and drop
+// every other setting.
+// So: ENOENT means "no state yet" and is safe to write over; anything else blocks
+// the merge until a read succeeds again (the next poll retries seconds later).
 let stateUnreadable = false;
 function loadState() {
   try {
@@ -263,10 +229,8 @@ function loadState() {
   } catch (e) {
     if (e && e.code === 'ENOENT') { stateUnreadable = false; return {}; }
     if (e instanceof SyntaxError) {
-      // Content we can't parse is NOT transient — refusing forever would mean
-      // never persisting anything again. Keep a copy (so nothing is destroyed
-      // silently) and start fresh. With the atomic write below this should now
-      // only ever be a file damaged from outside the app.
+      // Content we can't parse is NOT transient: refusing forever would mean never
+      // persisting anything again. Keep a copy and start fresh.
       try { fs.renameSync(STATE_FILE, STATE_FILE + '.bad'); } catch (_) {}
       stateUnreadable = false;
       return {};
@@ -277,7 +241,7 @@ function loadState() {
 }
 function saveState(patch) {
   const s = loadState();
-  if (stateUnreadable) return; // don't merge over state we failed to read: that's how keys vanish
+  if (stateUnreadable) return; // don't merge over state we failed to read
   const next = { ...s, ...patch };
   const tmp = STATE_FILE + '.' + process.pid + '.tmp';
   try {
@@ -376,18 +340,14 @@ function applyStartup() {
 }
 
 // ---- Window ----
-// Chromium's default reaction to a file or link DROPPED on a window is to
-// navigate that window to the dropped target. This widget is frameless,
-// always-on-top and visible on every workspace, so it sits in the path of every
-// drag across the desktop — and the preload bridge SURVIVES an in-window
-// navigation, which would hand a dropped remote page the entire
-// window.claudeCount API: statuslineApply() rewrites another application's
-// settings.json, settingsSet('source','endpoint') switches on the ban-risk data
-// source. On top of that the widget is never destroyed
-// (close only hides it), so a single stray drop bricked it until relaunch.
-// Pin both windows to the file they were loaded with: nothing navigates them,
-// nothing opens a child window from them. (The renderers also swallow
-// dragover/drop, so it takes two failures to get here.)
+// Chromium's default reaction to a file or link DROPPED on a window is to navigate
+// that window to it. This widget is frameless, always-on-top and on every workspace,
+// so it sits under every drag across the desktop, and the preload bridge survives an
+// in-window navigation: a dropped remote page would get the whole window.claudeCount
+// API, including statuslineApply() (rewrites another application's settings.json)
+// and settingsSet('source','endpoint').
+// Pin both windows to the file they were loaded with: nothing navigates them, and
+// nothing opens a child window from them. (The renderers also swallow dragover/drop.)
 function lockNavigation(bw) {
   bw.webContents.on('will-navigate', (e, url) => {
     if (url !== bw.webContents.getURL()) e.preventDefault();
@@ -471,12 +431,9 @@ function targetHeight() {
 }
 
 // Every resize goes through here. The window grows DOWNWARD from its current
-// top-left, and the heights involved are not small: 60 (collapsed) or 218
-// (simple) can become 380-760 (extended). A widget legitimately parked near the
-// bottom edge therefore pushed most of the expanded pane off-screen — and it's
-// non-resizable with overflow:hidden, so that content was simply unreachable.
-// Boot-time clamping only ever guaranteed the height it ran with, so re-clamp
-// against the work area on every height change.
+// top-left, from 38 (collapsed) up to 760 (extended), so a widget parked near the
+// bottom edge would push the pane off-screen with no way to reach it (non-resizable,
+// overflow:hidden). Re-clamp against the work area on every height change.
 function applyBounds() {
   if (!win) return;
   const [x, y] = win.getPosition();
@@ -490,11 +447,10 @@ function applyBounds() {
   // The saved x/y stays theirs; a real drag is what updates it (persistPos).
 }
 
-// The display topology changed under a running widget. The saved x/y was only
-// clamped once, at boot, so unplugging the monitor that held the widget (or
-// shrinking its work area — resolution change, a dock/taskbar appearing) left
-// this always-on-top window stranded off every screen: invisible, with no way
-// back short of quitting and relaunching. Re-clamp it into a visible work area.
+// The display topology can change under a running widget: unplugging the monitor
+// that holds it, or shrinking its work area (resolution change, a dock/taskbar
+// appearing), would leave it outside every screen, with no way back short of a
+// relaunch. Re-clamp it into a visible work area.
 let reclampTimer = null;
 function reclampWindow() {
   if (!win || win.isDestroyed()) return;
@@ -697,14 +653,11 @@ async function poll() {
         if (err.subscriberLatchExpired && loadState().sawStatuslineRateLimits === true) {
           saveState({ sawStatuslineRateLimits: false });
         }
-        // needsSetup means no capture file exists at all. But if OUR command is
-        // already sitting in Claude Code's settings.json, nothing is missing —
-        // it's configured and has simply never executed. That's the normal state
-        // on every non-terminal surface: statusLine belongs to the CLI's terminal
-        // UI, and the IDE extension panel and desktop app never run it. Telling
-        // that user to "set up statusLine" sends them to fix what is already
-        // correct, which is how this looks like a broken app instead of a
-        // wrong-surface problem.
+        // needsSetup means no capture file exists at all. If OUR command is already in
+        // Claude Code's settings.json, nothing is missing: it has simply never run, the
+        // normal state on the IDE extension panel and the desktop app (statusLine belongs
+        // to the CLI's terminal UI). Report that instead of asking for a setup that is
+        // already done.
         let configuredNotRunning = false;
         if (err.needsSetup) {
           try { configuredNotRunning = claudeSettings.inspect(captureCommand(app.getPath('userData'))).isMine === true; }
@@ -861,13 +814,11 @@ function watchStatusline() {
       if (fname) {
         if (!isCaptureFileName(fname)) return; // ignore the capture script, *.tmp, unrelated files
       } else {
-        // fs.watch is documented to hand us a null filename on some platforms,
-        // and unlike the credential watcher this directory is one WE write to:
-        // every successful poll saves paceSamples into state.json here, plus the
-        // JSONL cache. Letting a null through unfiltered therefore made each
-        // poll's own write trigger the next poll — a self-sustaining ~400ms loop
-        // for as long as the data stayed fresh. When we can't tell what changed,
-        // ask the capture files directly: no capture moved, no poll.
+        // fs.watch may hand us a null filename on some platforms, and unlike the
+        // credential watcher this directory is one WE write to (state.json and the JSONL
+        // cache, on every successful poll). Letting a null through would make each
+        // poll's own write trigger the next poll, in a loop. When we can't tell what
+        // changed, ask the capture files directly: no capture moved, no poll.
         const sig = captureMtimeSig();
         if (sig === slMtimeSig) return;
         slMtimeSig = sig;
@@ -1020,7 +971,7 @@ function updateUiState() {
   if (updateReady) return { state: 'ready', version: updateVersion };
   if (updateDownloading) return { state: 'downloading', version: updateVersion, percent: updateProgress };
   // `manual` = clicking opens the releases page instead of downloading in place.
-  // On macOS that's the only honest offer; 'downloading'/'ready' never occur there.
+  // On macOS that's the only valid offer; 'downloading'/'ready' never occur there.
   if (updateAvailable && !updateSnoozed) return { state: 'available', version: updateVersion, manual: manualUpdate() };
   if (updatedNotice) return { state: 'updated', version: updatedNotice.to };
   return { state: 'none' };
@@ -1032,8 +983,7 @@ function syncUpdateUi(progressOnly) {
   if (win) win.webContents.send('update:state', updateUiState());
 }
 function startUpdateDownload() {
-  // On macOS this must never run: the download always failed into the silent
-  // 'error' handler, which is the whole reason updates were hidden there.
+  // On macOS this must never run: the build is unsigned, so the install can only fail.
   if (manualUpdate()) return openReleasesPage();
   if (!updateAvailable || updateDownloading || updateReady) return;
   updateSnoozed = false; // an explicit download un-snoozes the banner (shows progress)
@@ -1052,26 +1002,18 @@ function installUpdate() {
   autoUpdater.quitAndInstall(true, true);
 }
 
-// Self-update only works on the packaged NSIS install (the portable build and a
-// `npm start` dev run can't apply an update), so the manual check is offered only
-// there — elsewhere the Settings block and tray item hide themselves.
-// macOS is excluded ON PURPOSE, even though it's packaged and non-portable: the
-// mac build ships unsigned (identity:null — the README documents the Gatekeeper
-// "damaged" workaround), and electron-updater hands the install to Squirrel.Mac,
-// which hard-requires a signed app. The download therefore always failed into
-// the silent 'error' handler and the banner reverted to "available" forever —
-// an offer that could never be honoured. Mac users update from the DMG.
+// Self-update only works on the packaged NSIS install: the portable build and an
+// `npm start` dev run can't apply an update, so there the Settings block and the tray
+// item hide themselves. macOS is excluded too, even though it's packaged: the build
+// ships unsigned (identity: null) and electron-updater hands the install to
+// Squirrel.Mac, which requires a signed app.
 function updatesSupported() {
   return app.isPackaged && process.platform !== 'darwin' && !process.env.PORTABLE_EXECUTABLE_DIR;
 }
-// macOS can't INSTALL an update, but it can still be TOLD there is one —
-// checking is a metadata fetch, and only the install needs the signature
-// Squirrel.Mac demands. Silence was the wrong trade: a Mac user had no way to
-// learn a new version existed short of visiting GitHub on a hunch, so a fix
-// aimed at them could sit unnoticed forever. In this mode the banner, the tray
-// item and Settings all offer the download PAGE instead of an install.
-// (The portable Windows build is still fully silent — same could be done there,
-// but that's a separate change to a platform that already self-updates.)
+// macOS can't INSTALL an update, but it can still be TOLD there is one: checking is a
+// metadata fetch, and only the install needs the signature Squirrel.Mac demands. In
+// this mode the banner, the tray item and Settings all offer the download PAGE
+// instead of an install. (The portable Windows build doesn't check at all.)
 function manualUpdate() {
   return app.isPackaged && process.platform === 'darwin' && !process.env.PORTABLE_EXECUTABLE_DIR;
 }
@@ -1127,9 +1069,8 @@ function setupUpdater() {
   // silently. We only check metadata; the user starts the download from the
   // tray ("Download update") and the install happens on restart/quit.
   autoUpdater.autoDownload = false;
-  // macOS: never let electron-updater stage anything on quit either. Nothing is
-  // ever downloaded there, but this mode exists precisely because the install
-  // path is broken — don't leave a door open to it.
+  // macOS: never let electron-updater stage anything on quit either; the install
+  // can't work there.
   autoUpdater.autoInstallOnAppQuit = !manualUpdate();
   autoUpdater.on('update-available', (info) => {
     updateAvailable = true;
@@ -1258,7 +1199,7 @@ ipcMain.handle('settings:get', () => ({
   langs: i18n.LANGS,
   locale: effectiveLocale(),
   statuslineCmd: captureCommand(app.getPath('userData')),
-  // the Updates block also shows on macOS now — as a "check + open the page"
+  // the Updates block also shows on macOS, as a "check + open the page"
   // control, since the install itself is impossible there (updateManual)
   updatesSupported: updatesSupported() || manualUpdate(),
   updateManual: manualUpdate(),
@@ -1273,13 +1214,11 @@ ipcMain.handle('statusline:inspect', () => {
   const cmd = captureCommand(app.getPath('userData'));
   return { ...claudeSettings.inspect(cmd), nodeOk: claudeSettings.nodeAvailable() };
 });
-// This app has exactly two consent decisions — destructively editing ANOTHER
-// application's config, and switching on the data source that knowingly violates
-// Anthropic's Consumer Terms — and both dialogs live in the renderer. Main must
-// not simply believe an IPC message that asks for either: the renderer is a
-// window sitting in every drag path on the desktop (see lockNavigation), so
-// "the renderer asked" is not "the user agreed". The caller has to state that
-// the prompt was actually answered.
+// Two decisions need explicit consent: replacing ANOTHER application's config, and
+// switching to the data source that violates Anthropic's Consumer Terms. Both
+// dialogs live in the renderer, a window that sits under every drag on the desktop
+// (see lockNavigation), so a request over IPC is not proof of consent: the caller
+// has to state that the prompt was answered.
 ipcMain.handle('statusline:apply', (_e, opts) => {
   const cmd = captureCommand(app.getPath('userData'));
   // Replacing a statusLine the user configured themselves is the destructive

@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawnSync } = require('child_process');
-const { settingsPath } = require('./claude-paths'); // honours CLAUDE_CONFIG_DIR — we used to hardcode ~/.claude and write a file Claude Code never read
+const { settingsPath } = require('./claude-paths'); // honours CLAUDE_CONFIG_DIR
 const { hydrateEnv } = require('./shell-env');
 
 // Does this exe actually run? Confirming with a spawn (not just existsSync)
@@ -52,18 +52,13 @@ function nodeCandidates() {
   return out.filter((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } });
 }
 
-// Is `node` runnable? The statusLine command is `node "script"`, so if node
-// doesn't resolve, Claude Code's command silently fails and the widget sits at
-// "needs setup" forever — surface it up front instead of leaving them puzzled.
-//
-// But a false "Node is missing" is worse than no check at all: it tells someone
-// whose setup is fine to go reinstall Node, or to give up on the default source.
-// And that was the common case, not the rare one — a GUI launch (Finder, Dock,
-// .desktop) inherits launchd/systemd's minimal PATH, which has no
-// /opt/homebrew/bin, no /usr/local/bin and no nvm dir, while Claude Code runs
-// the very same command from a real shell and finds node perfectly. So: adopt
-// the login shell's PATH first, then probe the places node actually installs to,
-// and only claim it's absent when nothing at all runs.
+// Is `node` runnable? The statusLine command is `node "script"`, so if node doesn't
+// resolve, Claude Code's command silently fails and the widget stays at "needs
+// setup". A GUI launch (Finder, Dock, .desktop) inherits launchd/systemd's minimal
+// PATH, without /opt/homebrew/bin, /usr/local/bin or an nvm dir, while Claude Code
+// runs the same command from a real shell. So adopt the login shell's PATH first,
+// then probe the places node installs to, and report it missing only when nothing
+// runs.
 function nodeAvailable() {
   hydrateEnv(); // memoized; folds the login shell's PATH in on macOS/Linux
   if (runsNode('node')) return true;
@@ -71,11 +66,10 @@ function nodeAvailable() {
 }
 
 // Read settings.json, distinguishing "not there yet" from "there but unreadable".
-// Only ENOENT is a clean first-time setup. EBUSY/EPERM (a Windows sharing
-// violation from AV, a backup agent, or Claude Code rewriting its own settings
-// at that instant) and EACCES must never be mistaken for an empty file: that
-// mistake is what skipped the .bak backup and then replaced the whole of
-// someone's settings.json — permissions, hooks, env, model — with our one key.
+// Only ENOENT is a clean first-time setup. EBUSY/EPERM (a Windows sharing violation
+// from AV, a backup agent, or Claude Code rewriting the file) and EACCES must not be
+// treated as an empty file: the write would then replace the user's whole
+// settings.json, with no .bak.
 // Returns { raw } | { missing: true } | { err: <errno code> }.
 function readSettings(p) {
   try { return { raw: fs.readFileSync(p, 'utf8') }; }
@@ -97,9 +91,8 @@ function inspect(wantCmd) {
   const r = readSettings(p);
   if (r.missing) return out; // no file: a clean first-time setup
   if (r.err) {
-    // Returning the first-time-setup shape here would be a lie with teeth: it
-    // hides any statusLine the user already has, so the "replace existing?"
-    // confirmation never appears and apply() looks safe to run unattended.
+    // Not the first-time-setup shape: it would hide a statusLine the user already
+    // has, and the "replace existing?" confirmation would never appear.
     out.exists = true;
     out.readError = r.err;
     return out;

@@ -1,21 +1,17 @@
 'use strict';
-// THE DEFAULT data source (and, since v1.4.8, where an un-consented endpoint pin
-// gets moved). ToS-clean. Claude Code pipes a JSON payload to the
+// The DEFAULT data source, ToS-clean. Claude Code pipes a JSON payload to the
 // user's statusLine command on every status update, and that payload carries
 // rate_limits (the same 5h/7d percentages the endpoint reports) — no
 // credential read, no network. A tiny capture script (written to userData on
 // every boot while this source is active — no user action needed) persists each
 // payload; we read the files here.
 //
-// TERMINAL ONLY — the constraint that decides whether this source works at all.
-// statusLine belongs to the Claude Code CLI's terminal UI. The IDE extension
-// panel (VS Code / Cursor / Antigravity) and the Claude desktop app NEVER run
-// it, so on those surfaces settings.json can be perfect and no capture file ever
-// appears. Verified against the docs 2026-07-20; there is no supported
-// alternative (OTel carries no rate_limits, hooks carry no usage, and the
-// extension's own session store is undocumented). main.js detects this exact
-// state — our command installed, zero captures — and says so, because "set up
-// statusLine" told those users to fix what was already correct.
+// TERMINAL ONLY: statusLine belongs to the Claude Code CLI's terminal UI. The IDE
+// extension panel (VS Code / Cursor / Antigravity) and the Claude desktop app never
+// run it, so on those surfaces settings.json can be correct and no capture file ever
+// appears. There is no supported alternative: OTel carries no rate_limits, hooks
+// carry no usage, and the extension's own session store is undocumented. main.js
+// detects this state (our command installed, zero captures) and says so.
 //
 // rate_limits itself is claude.ai-subscriber-only (Pro, Max, Ultra) AND only
 // present after a session's first API response, so an opened-but-unprompted
@@ -200,8 +196,8 @@ function aggregateWindow(entries, key) {
     if (w && typeof w.used_percentage === 'number') {
       const reset = toEpochSec(w.resets_at);
       // Drop windows whose reset boundary has already passed: the percentage
-      // describes a cycle that's over. Without this a 99% bar from a since-reset
-      // window stayed "current" for up to STALE_MS (2h) after the real reset.
+      // describes a cycle that's over, and it would stay "current" for up to
+      // STALE_MS (2h) after the real reset.
       if (reset != null && reset <= nowSec) continue;
       ws.push({ pct: w.used_percentage, reset, at: e.at });
     }
@@ -244,15 +240,10 @@ function aggregateWindow(entries, key) {
 let windowlessSince = null;   // start of the current unbroken fresh-but-windowless run
 let windowlessReads = 0;      // readings in that run
 
-// Any read that DIDN'T get far enough to judge the windows has to end the run —
-// otherwise "unbroken" is a lie. Every early throw above (no captures at all,
-// nothing parseable, nothing fresh) returns before the counter, so hours of
-// no-data used to sit *inside* a supposedly contiguous run: the elapsed test
-// then measured the span between the first and last qualifying read rather than
-// sustained windowlessness, and the minimum-reads guard was no defence because
-// the watcher fires a poll 400ms after every capture write. A Pro subscriber who
-// opened Claude Code twice into the pre-first-API-call gap, hours apart, could
-// decay the latch and lose their bars — the exact regression v1.4.6 fixed.
+// Any read that can't judge the windows (no captures, nothing parseable, nothing
+// fresh) has to end the run. Otherwise hours without data would count as sustained
+// windowlessness, and a subscriber who opens Claude Code twice into the
+// pre-first-API-call gap, hours apart, would decay the latch and lose their bars.
 function breakWindowlessRun() {
   windowlessSince = null;
   windowlessReads = 0;
@@ -347,13 +338,10 @@ function readStatusline(userData, opts) {
     breakWindowlessRun();
   }
   if (!fiveHour && !sevenDay) {
-    // The latch has to expire or a user who drops from Pro to API-key/Console
-    // billing is stuck forever: the caller persists "saw rate limits" the first
-    // time windows appear and never clears it, so noCredential below could never
-    // fire again — the widget would keep showing months-old percentages as stale
-    // bars behind a "run a Claude Code command" nudge that no amount of running
-    // commands can satisfy, and never reach the cost-only layout. Only deleting
-    // the state file recovered it.
+    // The latch has to expire: the caller persists "saw rate limits" the first time
+    // windows appear, so a user who moves from a subscription to API-key/Console
+    // billing would otherwise keep stale bars and a "run a Claude Code command" nudge
+    // forever, and never reach the cost-only layout.
     const latchDecayed = windowlessSince != null
       && (now - windowlessSince) > SUBSCRIBER_LATCH_MS
       && windowlessReads >= SUBSCRIBER_LATCH_MIN_READS;

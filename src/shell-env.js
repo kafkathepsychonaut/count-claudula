@@ -4,7 +4,7 @@
 // launchd/systemd's minimal environment: PATH is /usr/bin:/bin:/usr/sbin:/sbin
 // and anything exported from ~/.zshrc, ~/.bashrc or ~/.profile is simply absent.
 //
-// That breaks us in two places, both of which used to look like user error:
+// Two things we depend on are affected:
 //   * CLAUDE_CONFIG_DIR — Claude Code relocates its whole config dir when this
 //     is set. Exported in a shell profile it's invisible to us, so we'd read
 //     ~/.claude, find nothing (or pre-migration leftovers), and present that as

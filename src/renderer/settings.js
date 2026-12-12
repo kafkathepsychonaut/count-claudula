@@ -145,7 +145,7 @@ async function init() {
     srcSel.value = appliedSource; // revert the dropdown to what's actually saved
     syncSource();
   });
-  // click = select + copy (the command is long; make grabbing it painless)
+  // click = select + copy (the command is long)
   srcCmd.addEventListener('click', async () => {
     srcCmd.select();
     try {
@@ -237,8 +237,7 @@ async function init() {
       try { r = await api.checkUpdate(); } catch (_) {}
       // runManualCheck() short-circuits without ever hitting the network when a
       // download is already running or a tray-initiated check holds the latch.
-      // Those states must not fall through to "you're on the latest version" —
-      // that asserted the opposite of the truth while a newer build downloaded.
+      // Those states must not fall through to "you're on the latest version".
       if (r.state === 'available') {
         setStatus(window.I18N.t(locale, 'update_found') + ' (v' + r.version + ')', true);
         if (data.updateManual) {
@@ -252,7 +251,7 @@ async function init() {
       else if (r.state === 'downloading') setStatus(window.I18N.t(locale, 'update_downloading') + (r.version ? ' (v' + r.version + ')' : ''), true);
       else if (r.state === 'checking') setStatus(window.I18N.t(locale, 'update_check_busy'));
       else if (r.state === 'uptodate') setStatus(window.I18N.t(locale, 'update_uptodate') + ' · v' + (data.appVersion || ''), true);
-      else setStatus(window.I18N.t(locale, 'update_check_error')); // 'unsupported' or a state we don't know — no answer, don't invent one
+      else setStatus(window.I18N.t(locale, 'update_check_error')); // 'unsupported' or a state we don't know — report it as a failed check
       updBtn.disabled = false;
     });
   }

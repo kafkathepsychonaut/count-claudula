@@ -8,11 +8,8 @@
 
 const fs = require('fs');
 const { execFile } = require('child_process');
-// Locating Claude Code's config dir is shared, not ours to re-derive: deriving it
-// here missed CLAUDE_CONFIG_DIR on a GUI launch (Dock/Start Menu/login item never
-// inherit a shell profile's exports), so we read ~/.claude while Claude Code
-// refreshed its token in the relocated dir — a subscriber told to "open Claude
-// Code" forever, with the credential watcher watching the wrong directory too.
+// Locating Claude Code's config dir is shared: a GUI launch (Dock/Start Menu/login
+// item) never inherits a CLAUDE_CONFIG_DIR exported from a shell profile.
 const { credPath } = require('./claude-paths');
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
@@ -34,7 +31,7 @@ const KEYCHAIN_SERVICE = 'Claude Code-credentials';
 // on screen forever must not wedge the poller.
 const KEYCHAIN_TIMEOUT_MS = 60 * 1000;
 // After a denied/unreadable Keychain read, stop asking for a while. The poller
-// retries every 90s and re-raising a system auth dialog that often is hostile.
+// retries every 90s and re-raising a system auth dialog that often would be intrusive.
 const KEYCHAIN_RETRY_MS = 10 * 60 * 1000;
 // Floor on how long a successful Keychain read is held. Covers a credential with
 // no usable expiry and a torn read, so neither can put us back to shelling out
@@ -48,9 +45,7 @@ function readCredFile() {
 
 // macOS: Claude Code stores the OAuth credential in the login Keychain and does
 // NOT keep .credentials.json current (installs predating that migration leave a
-// stale copy behind). Without this fallback the endpoint source is permanently
-// dead on every Mac — it reports "no credential file", or loops on an expired
-// one, and the UI answers "open Claude Code", a remedy that can never work.
+// stale copy behind), so without this fallback the endpoint source can't work there.
 //
 // Read-only like the rest of this module: `find-generic-password -w` prints the
 // secret and touches nothing. Async on purpose — this may put a Keychain access
@@ -139,8 +134,7 @@ async function readToken() {
 
   if (process.platform === 'darwin') {
     // The Keychain is the store Claude Code actually maintains, so it outranks
-    // whatever the file says — including an expired pre-migration copy, which is
-    // exactly what kept macOS looping on "expired"/401 forever.
+    // whatever the file says, including an expired pre-migration copy.
     const kc = await readKeychain();
     const item = parseCredential(kc.raw);
     if (item && item.token) return item;
@@ -224,10 +218,8 @@ async function fetchUsage() {
 
   // Don't hang forever if the connection stalls — abort after 20s so the poller
   // can schedule the next attempt instead of getting stuck on a dead await.
-  // Keep the abort timer armed until the body is fully read and normalized —
-  // clearing it once headers arrived left res.json()/res.text() with no timeout,
-  // so a server that sent headers then stalled the body hung the single-flight
-  // poller forever. The finally covers every await below.
+  // Keep the abort timer armed until the body is fully read and normalized: a server
+  // can send the headers and then stall the body. The finally covers every await below.
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {

@@ -128,9 +128,8 @@
   for (const k in FEEDBACK) if (DICT[k]) Object.assign(DICT[k], FEEDBACK[k]);
 
   // The form hands the message to the OS mail client; with no mailto handler
-  // registered (common on Linux) that hand-off fails and nothing is sent. Saying
-  // "thanks" there while wiping the textarea destroys what the user wrote — so
-  // there's an honest failure line instead. en/pt; other locales fall back to en.
+  // registered (common on Linux) nothing is sent, so that case gets its own failure
+  // line. en/pt; other locales fall back to en.
   const FEEDBACK_FAIL = {
     en: 'Couldn’t open your email app — nothing was sent. Your text is still here.',
     pt: 'Não consegui abrir seu app de e-mail — nada foi enviado. Seu texto continua aqui.',
@@ -270,8 +269,8 @@
     sl_done_no_node: { en: '✓ written — but `node` isn’t on your PATH, so Claude Code can’t run it yet (install Node)', pt: '✓ gravado — mas `node` não está no seu PATH, então o Claude Code ainda não roda (instale o Node)' },
     sl_already:      { en: '✓ already configured',                                   pt: '✓ já está configurado' },
     // "already configured" but node is missing is the exact broken setup the user
-    // is here to troubleshoot — the command is `node "script"`, so it never runs
-    // and the widget stays empty. Don't report it as success with no lead.
+    // is here to troubleshoot: the command is `node "script"`, so it never runs and
+    // the widget stays empty. Don't report it as a plain success.
     sl_already_no_node: { en: 'configured — but `node` isn’t on your PATH, so Claude Code can’t run it (install Node)', pt: 'configurado — mas `node` não está no seu PATH, então o Claude Code não consegue rodar (instale o Node)' },
     sl_replace_q:    { en: 'You already have a statusLine set in Claude Code. Replace it?', pt: 'Você já tem um statusLine no Claude Code. Substituir?' },
     sl_replace:      { en: 'Replace',                                                pt: 'Substituir' },
@@ -387,8 +386,7 @@
     update_found: 'Update available',
     update_check_error: 'Couldn’t check — try again',
     // runManualCheck() short-circuits when a download is already running or a
-    // tray-initiated check holds the latch. Both used to fall through to
-    // "you're on the latest version" — a flat lie while a newer build downloads.
+    // tray-initiated check holds the latch; each case has its own text.
     update_downloading: 'Downloading update…',
     update_check_busy: 'A check is already running…',
   });
@@ -404,7 +402,7 @@
   });
 
   // Circuit breaker tripped: the usage endpoint keeps refusing, so polling
-  // stopped. Short status + honest tooltip with the retry gesture.
+  // stopped. Short status + tooltip with the retry gesture.
   const UNAVAILABLE = {
     en: 'usage unavailable', es: 'uso no disponible', pt: 'uso indisponível',
     fr: 'usage indisponible', de: 'Nutzung nicht verfügbar', it: 'utilizzo non disponibile',
@@ -505,8 +503,8 @@
   };
   for (const k in TIER_OTHER) if (DICT[k]) DICT[k].tier_other = TIER_OTHER[k];
 
-  // Fine-detail pane, round two: what today's cache reads would have cost as
-  // regular input, and today's cost extrapolated to the full day.
+  // Fine-detail pane: what today's cache reads would have cost as regular input, and
+  // today's cost extrapolated to the full day.
   const CACHE_SAVINGS = {
     en: 'cache savings', es: 'ahorro por caché', pt: 'economia de cache', fr: 'économies de cache',
     de: 'Cache-Ersparnis', it: 'risparmio cache', nl: 'cachebesparing', pl: 'oszczędność cache',
@@ -657,10 +655,9 @@
   };
   for (const k in SOURCE_HINT) if (DICT[k]) DICT[k].source_hint = SOURCE_HINT[k];
 
-  // The two entries of the data source dropdown. This is the one control that
-  // decides between the Terms-safe default and the endpoint people get banned
-  // for, so "(default)" has to reach a non-English reader — it was hardcoded
-  // English. en/pt; other locales fall back to English via t().
+  // The two entries of the data source dropdown: the Terms-safe default and the
+  // endpoint. Translated so "(default)" reaches non-English readers. en/pt; other
+  // locales fall back to English via t().
   const SOURCE_OPT = {
     source_opt_statusline: { en: 'Claude Code statusLine (default)', pt: 'statusLine do Claude Code (padrão)' },
     source_opt_endpoint:   { en: 'Anthropic endpoint',               pt: 'Endpoint da Anthropic' },
@@ -668,7 +665,7 @@
   for (const key in SOURCE_OPT) for (const k in SOURCE_OPT[key]) if (DICT[k]) DICT[k][key] = SOURCE_OPT[key][k];
 
 
-  // ---- v1.3.0 keys (grouped pane, pace hint, honest notes) ----
+  // ---- grouped pane, pace hint, notes ----
   // tooltip on the API-value row (subscription accounts)
   const EQUIV_COST_HINT = {
     en: "what today’s usage would cost at API prices — covered by your subscription, not billed separately",
@@ -947,7 +944,7 @@
   };
   for (const k in COST_NOTE) if (DICT[k]) DICT[k].cost_note = COST_NOTE[k];
 
-  // the settings-window ToS/credential disclaimer — the one paragraph where reading comprehension matters most, so it is translated like everything else
+  // the settings-window ToS/credential disclaimer, translated in full
   const DISCLAIMER = {
     en: "Reads your local Claude credential to query an undocumented Anthropic endpoint; this may be against Anthropic’s Terms — use at your own risk. Not affiliated with or endorsed by Anthropic. Claude™ and Claude Code™ are trademarks of Anthropic, PBC.",
     es: "Lee tu credencial local de Claude para consultar un endpoint no documentado de Anthropic; esto puede ir contra los Términos de Anthropic — úsalo bajo tu propio riesgo. Sin afiliación ni respaldo de Anthropic. Claude™ y Claude Code™ son marcas comerciales de Anthropic, PBC.",
@@ -1062,8 +1059,8 @@
 
   // macOS: the app can check for updates but can't install them (unsigned
   // build), so the offer is "open the download page", never "download update".
-  // Full 37-language coverage because this is the ONLY notice a Mac user ever
-  // gets that a new version exists — falling back to English would bury it.
+  // Translated in all 37 languages: it is the only notice a Mac user gets that a new
+  // version exists.
   const UPDATE_GET = {
     en: 'Get the new version', es: 'Obtener la nueva versión', pt: 'Baixar a nova versão',
     fr: 'Obtenir la nouvelle version', de: 'Neue Version holen', it: 'Scarica la nuova versione',

@@ -138,8 +138,7 @@ function renderUpdate() {
 
 // Content-driven window height: the visible content varies (update banner,
 // number of scoped limits, per-model rows, language), so the renderer measures
-// it and asks main to resize. Fixed heights clipped content — and a clipped
-// toggle can't be clicked to un-clip itself.
+// it and asks main to resize. A fixed height would clip content and controls.
 let heightRaf = 0;
 function reportHeight() {
   cancelAnimationFrame(heightRaf);
@@ -217,7 +216,7 @@ function renderMini(u) {
 }
 
 function renderModels(u) {
-  // paid overage now has its own bar with the limits (overageRow) — the footer
+  // paid overage has its own bar with the limits (overageRow) — the footer
   // keeps the per-model percentages instead of duplicating the money
   const el = $('models');
   el.className = 'models';
@@ -346,7 +345,7 @@ function renderStatus(u) {
       el.className = 'status idle';
     } else if (unavailableFlag) {
       // circuit breaker: the endpoint keeps refusing, so polling stopped —
-      // say so honestly instead of pretending to be merely offline.
+      // say so instead of showing it as offline.
       el.textContent = t('unavailable');
       el.title = t('unavailable_hint');
       el.className = 'status stale';
@@ -477,9 +476,8 @@ function showTip(el, text) {
 function hideTip() { $('tip').style.display = 'none'; }
 
 // One .bm-row: name | share% (dim) | $ — real grid columns so both align.
-// Share of total as a percentage string. Two decimals so the rows visibly add
-// up (integer rounding turned 92.44 / 7.34 / 0.22 into 92 / 7 / 0 — a sum of 99
-// with a real project shown as "0%"). A sub-0.01% but non-zero share reads
+// Share of total as a percentage string. Two decimals so the rows visibly add up
+// and a small project doesn't read as "0%". A sub-0.01% but non-zero share reads
 // "<0.01" rather than a misleading "0.00".
 function pctStr(share) {
   const p = share * 100;
@@ -754,12 +752,10 @@ $('ext-more-toggle').addEventListener('click', () => {
 });
 
 // Keyboard: every role="button" must actually work as a button.
-// stopPropagation is load-bearing, not tidiness: #upd-x is nested inside #upd
-// and both are keyable. Without it, Enter on the dismiss X fires upd-x's
-// handler (snooze) and then keeps bubbling to #upd's (download) — the
-// e.stopPropagation() in upd-x's click listener only stops the synthetic
-// click, never the original keydown. Main honours both IPCs in order, so the
-// keyboard user who asked to snooze got an unwanted download instead.
+// stopPropagation is required: #upd-x is nested inside #upd and both are keyable, so
+// Enter on the dismiss X would snooze and then bubble to #upd and start the download.
+// (The e.stopPropagation() in upd-x's click listener only stops the synthetic click,
+// not the original keydown.)
 function keyable(el, fn) {
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); fn(e); }

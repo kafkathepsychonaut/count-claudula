@@ -5,8 +5,7 @@
 // account moves to usage credits or another model. The real figure exists only
 // on the Anthropic endpoint (`limits[]`, "Fable · week"): Claude Code's
 // statusLine payload forwards five_hour and seven_day and nothing per-model
-// (checked against 100+ captures on 2.1.341, Dec 2026; an open feature request
-// asks Anthropic to forward it). So on the ToS-clean source we derive it:
+// (checked on 2.1.341, Dec 2026). So on the ToS-clean source we derive it:
 //
 //   fable share of the week = Fable's weighted cost / everyone's weighted cost
 //   fable % of its cap      = seven_day% × share / 50%
